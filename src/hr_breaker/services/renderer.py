@@ -7,7 +7,7 @@ from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader
 
-from hr_breaker.models.resume_data import ResumeData, RenderResult
+from hr_breaker.models.resume_data import RenderResult, ResumeData
 
 # Template directory
 TEMPLATE_DIR = Path(__file__).parent.parent.parent.parent / "templates"
@@ -38,8 +38,6 @@ def _setup_macos_library_path():
 class RenderError(Exception):
     """Raised when rendering fails."""
 
-    pass
-
 
 class BaseRenderer(ABC):
     """Abstract base class for resume renderers."""
@@ -47,7 +45,6 @@ class BaseRenderer(ABC):
     @abstractmethod
     def render(self, html_body: str) -> RenderResult:
         """Render resume HTML body to PDF."""
-        pass
 
 
 class HTMLRenderer(BaseRenderer):
@@ -62,8 +59,11 @@ class HTMLRenderer(BaseRenderer):
             autoescape=True,
         )
         from weasyprint.text.fonts import FontConfiguration
+
         self.font_config = FontConfiguration()
-        self._wrapper_html = (TEMPLATE_DIR / "resume_wrapper.html").read_text(encoding="utf-8")
+        self._wrapper_html = (TEMPLATE_DIR / "resume_wrapper.html").read_text(
+            encoding="utf-8"
+        )
 
     @classmethod
     def _ensure_weasyprint(cls):
@@ -77,10 +77,14 @@ class HTMLRenderer(BaseRenderer):
         try:
             # Import WeasyPrint - this will fail if libs not found
             import weasyprint  # noqa: F401
+
             cls._weasyprint_imported = True
         except OSError as e:
             err = str(e)
-            if any(lib in err for lib in ("libgobject", "libpango", "libcairo", "libgdk_pixbuf")):
+            if any(
+                lib in err
+                for lib in ("libgobject", "libpango", "libcairo", "libgdk_pixbuf")
+            ):
                 if sys.platform == "darwin":
                     msg = (
                         "WeasyPrint libraries not found. On macOS, run:\n"
@@ -110,10 +114,8 @@ class HTMLRenderer(BaseRenderer):
         """Render LLM-generated HTML body to PDF."""
         from weasyprint import HTML
 
-        html_content = (
-            self._wrapper_html
-            .replace("{{HEADER}}", "")
-            .replace("{{BODY}}", html_body)
+        html_content = self._wrapper_html.replace("{{HEADER}}", "").replace(
+            "{{BODY}}", html_body
         )
 
         html_doc = HTML(string=html_content, base_url=str(TEMPLATE_DIR))
@@ -133,7 +135,7 @@ class HTMLRenderer(BaseRenderer):
 
     def render_data(self, data: ResumeData) -> RenderResult:
         """Legacy: Render ResumeData to PDF via Jinja template."""
-        from weasyprint import HTML, CSS
+        from weasyprint import CSS, HTML
 
         template = self.env.get_template("resume.html")
         html_content = template.render(resume=data)
@@ -142,7 +144,9 @@ class HTMLRenderer(BaseRenderer):
         css_path = TEMPLATE_DIR / "resume.css"
         stylesheets = []
         if css_path.exists():
-            stylesheets.append(CSS(filename=str(css_path), font_config=self.font_config))
+            stylesheets.append(
+                CSS(filename=str(css_path), font_config=self.font_config)
+            )
 
         doc = html_doc.render(stylesheets=stylesheets, font_config=self.font_config)
         pdf_bytes = doc.write_pdf()

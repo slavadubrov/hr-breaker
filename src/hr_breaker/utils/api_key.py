@@ -38,7 +38,9 @@ def sanitize_api_key(value: str, provider: str) -> str:
       4. Reject any remaining non-ASCII char (name offending codepoint in the error).
     """
     cleaned = value.strip()
-    while cleaned and (cleaned[0] in _STRIPPABLE_INVISIBLES or cleaned[-1] in _STRIPPABLE_INVISIBLES):
+    while cleaned and (
+        cleaned[0] in _STRIPPABLE_INVISIBLES or cleaned[-1] in _STRIPPABLE_INVISIBLES
+    ):
         if cleaned[0] in _STRIPPABLE_INVISIBLES:
             cleaned = cleaned[1:]
             continue

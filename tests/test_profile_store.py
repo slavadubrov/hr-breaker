@@ -77,11 +77,14 @@ async def test_extract_document_content_does_not_recreate_deleted_document(tmp_p
         store.remove_document(profile.id, doc.id)
         return DocumentExtraction(summary=["Recovered facts"])
 
-    with patch("hr_breaker.agents.extractor.extract_document", new=fake_extract_document):
+    with patch(
+        "hr_breaker.agents.extractor.extract_document", new=fake_extract_document
+    ):
         updated = await store.extract_document_content(profile.id, doc.id)
 
     assert updated is None
     assert store.get_document(profile.id, doc.id) is None
+
 
 def test_profile_store_rejects_path_traversal_ids(tmp_path):
     store = ProfileStore(root_dir=tmp_path / "profiles")

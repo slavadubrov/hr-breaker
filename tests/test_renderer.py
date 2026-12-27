@@ -1,22 +1,19 @@
 """Tests for the renderer module."""
 
-import fitz
 import pytest
+
 from hr_breaker.models.resume_data import (
-    ResumeData,
-    RenderResult,
     ContactInfo,
-    Experience,
     Education,
+    Experience,
     Project,
+    RenderResult,
+    ResumeData,
 )
 from hr_breaker.services.renderer import (
-    BaseRenderer,
     HTMLRenderer,
-    RenderError,
     get_renderer,
 )
-
 
 # --- Fixtures ---
 
@@ -230,7 +227,6 @@ class TestHTMLRenderer:
         result = renderer.render_data(full_resume_data)
         # Just verify it renders - URL handling is in template
         assert len(result.pdf_bytes) > 0
-
 
 
 # --- Integration Tests ---

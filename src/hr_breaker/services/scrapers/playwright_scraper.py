@@ -5,7 +5,8 @@ from .base import BaseScraper, CloudflareBlockedError, ScrapingError
 logger = logging.getLogger(__name__)
 
 try:
-    from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeout
+    from playwright.sync_api import TimeoutError as PlaywrightTimeout
+    from playwright.sync_api import sync_playwright
 
     PLAYWRIGHT_AVAILABLE = True
 except ImportError:

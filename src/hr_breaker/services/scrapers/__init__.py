@@ -1,12 +1,12 @@
 from .base import BaseScraper
 from .httpx_scraper import HttpxScraper
+from .playwright_scraper import PLAYWRIGHT_AVAILABLE, PlaywrightScraper
 from .wayback_scraper import WaybackScraper
-from .playwright_scraper import PlaywrightScraper, PLAYWRIGHT_AVAILABLE
 
 __all__ = [
+    "PLAYWRIGHT_AVAILABLE",
     "BaseScraper",
     "HttpxScraper",
-    "WaybackScraper",
     "PlaywrightScraper",
-    "PLAYWRIGHT_AVAILABLE",
+    "WaybackScraper",
 ]

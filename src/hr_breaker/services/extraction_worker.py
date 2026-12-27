@@ -1,4 +1,5 @@
 """Background extraction worker — module-level singleton."""
+
 import asyncio
 import logging
 import queue
@@ -17,19 +18,27 @@ DocStatus = Literal["pending", "running", "done", "error"]
 
 class ExtractionWorker:
     def __init__(self, max_workers: int = 2):
-        self._executor = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="extractor")
+        self._executor = ThreadPoolExecutor(
+            max_workers=max_workers, thread_name_prefix="extractor"
+        )
         self._status: dict[str, DocStatus] = {}
         self._cancelled_doc_ids: set[str] = set()
         self._lock = threading.Lock()
         self.log_queue: queue.Queue[dict] = queue.Queue()
 
-    def submit(self, profile_id: str, doc_ids: list[str], overrides: dict | None = None) -> None:
+    def submit(
+        self, profile_id: str, doc_ids: list[str], overrides: dict | None = None
+    ) -> None:
         """Queue documents for background extraction. Already-active jobs are skipped."""
         job_overrides = dict(overrides or {})
         with self._lock:
-            self._submit_locked(profile_id, doc_ids, job_overrides, reset_finished=False)
+            self._submit_locked(
+                profile_id, doc_ids, job_overrides, reset_finished=False
+            )
 
-    def resubmit(self, profile_id: str, doc_ids: list[str], overrides: dict | None = None) -> None:
+    def resubmit(
+        self, profile_id: str, doc_ids: list[str], overrides: dict | None = None
+    ) -> None:
         """Re-queue finished documents without exposing worker internals to callers."""
         job_overrides = dict(overrides or {})
         with self._lock:
@@ -80,7 +89,9 @@ class ExtractionWorker:
         return events
 
     @staticmethod
-    def _maybe_update_profile_name(store: "ProfileStore", profile_id: str, doc: "ProfileDocument") -> None:
+    def _maybe_update_profile_name(
+        store: "ProfileStore", profile_id: str, doc: "ProfileDocument"
+    ) -> None:
         """Update profile first/last name from extracted personal_info if profile has none."""
         extracted = doc.metadata.get("extracted_content") or {}
         personal = extracted.get("personal_info") or {}
@@ -118,20 +129,29 @@ class ExtractionWorker:
             loop = asyncio.new_event_loop()
             try:
                 with settings_override(overrides):
-                    updated_doc = loop.run_until_complete(store.extract_document_content(profile_id, doc_id))
+                    updated_doc = loop.run_until_complete(
+                        store.extract_document_content(profile_id, doc_id)
+                    )
             finally:
                 loop.close()
 
             if updated_doc is None:
                 with self._lock:
                     self._status.pop(doc_id, None)
-                self.log_queue.put({"level": "INFO", "message": f"Skipped deleted document: {label}"})
+                self.log_queue.put(
+                    {"level": "INFO", "message": f"Skipped deleted document: {label}"}
+                )
                 return
 
             status = str(updated_doc.metadata.get("extraction_status") or "").lower()
             if status == "empty":
                 logger.warning("Extraction for '%s' produced no usable content", label)
-                self.log_queue.put({"level": "WARNING", "message": f"Extraction empty (no content found): {label}"})
+                self.log_queue.put(
+                    {
+                        "level": "WARNING",
+                        "message": f"Extraction empty (no content found): {label}",
+                    }
+                )
 
             # Update profile name from extracted personal_info if empty
             self._maybe_update_profile_name(store, profile_id, updated_doc)
@@ -142,7 +162,9 @@ class ExtractionWorker:
         except Exception as exc:
             with self._lock:
                 self._status[doc_id] = "error"
-            self.log_queue.put({"level": "ERROR", "message": f"Extraction failed ({label}): {exc}"})
+            self.log_queue.put(
+                {"level": "ERROR", "message": f"Extraction failed ({label}): {exc}"}
+            )
             logger.error("Extraction failed for '%s': %s", label, exc)
 
 

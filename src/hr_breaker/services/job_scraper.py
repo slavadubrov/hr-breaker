@@ -3,13 +3,13 @@ import logging
 from ..config import get_settings
 from .scrapers.base import CloudflareBlockedError, ScrapingError
 from .scrapers.httpx_scraper import HttpxScraper
+from .scrapers.playwright_scraper import PLAYWRIGHT_AVAILABLE, PlaywrightScraper
 from .scrapers.wayback_scraper import WaybackScraper
-from .scrapers.playwright_scraper import PlaywrightScraper, PLAYWRIGHT_AVAILABLE
 
 logger = logging.getLogger(__name__)
 
 # Re-export for backwards compatibility
-__all__ = ["scrape_job_posting", "ScrapingError", "CloudflareBlockedError"]
+__all__ = ["CloudflareBlockedError", "ScrapingError", "scrape_job_posting"]
 
 
 def scrape_job_posting(
@@ -60,7 +60,9 @@ def scrape_job_posting(
     # 3. Try Playwright (browser)
     if use_playwright and PLAYWRIGHT_AVAILABLE:
         logger.warning(f"Trying Playwright browser for {url}...")
-        playwright_scraper = PlaywrightScraper(timeout=settings.scraper_playwright_timeout)
+        playwright_scraper = PlaywrightScraper(
+            timeout=settings.scraper_playwright_timeout
+        )
         try:
             result = playwright_scraper.scrape(url)
             logger.warning(f"Scraped {url} with Playwright")

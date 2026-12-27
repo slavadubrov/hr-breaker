@@ -15,9 +15,7 @@ logger = logging.getLogger(__name__)
 
 
 class TranslationQualityResult(BaseModel):
-    score: float = Field(
-        ge=0.0, le=1.0, description="Translation quality score (0-1)"
-    )
+    score: float = Field(ge=0.0, le=1.0, description="Translation quality score (0-1)")
     issues: list[str] = Field(
         default_factory=list,
         description="Specific translation quality issues found",
@@ -115,7 +113,7 @@ async def check_translation_quality(
 ## Job Context (for terminology reference):
 - Title: {job.title}
 - Company: {job.company}
-- Field keywords: {', '.join(job.keywords[:15])}
+- Field keywords: {", ".join(job.keywords[:15])}
 
 ## Original Resume (English):
 {source.content[:3000]}
@@ -127,7 +125,9 @@ Rate the {language.english_name} language quality. Be specific about issues — 
 """
 
     agent = get_translation_checker_agent(language)
-    result = await run_tracked_agent(agent, prompt, component="TranslationQualityChecker")
+    result = await run_tracked_agent(
+        agent, prompt, component="TranslationQualityChecker"
+    )
     r = result.output
 
     logger.debug(

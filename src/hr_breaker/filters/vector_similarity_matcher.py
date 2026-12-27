@@ -60,7 +60,11 @@ class VectorSimilarityMatcher(BaseFilter):
                     input=[resume_text, job_text],
                     dimensions=settings.embedding_output_dimensionality,
                 )
-            report_usage("VectorSimilarityMatcher", settings.embedding_model, getattr(result, "usage", None))
+            report_usage(
+                "VectorSimilarityMatcher",
+                settings.embedding_model,
+                getattr(result, "usage", None),
+            )
             embeddings = [item["embedding"] for item in result.data]
         except Exception as e:
             return FilterResult(

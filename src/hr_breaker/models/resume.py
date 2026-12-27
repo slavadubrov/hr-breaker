@@ -8,7 +8,6 @@ from pydantic import BaseModel, Field, computed_field, model_validator
 
 from hr_breaker.models.resume_data import ResumeData
 
-
 _PROFILE_HEADER_RE = re.compile(r"^Profile:\s*(.+)$", re.MULTILINE)
 
 

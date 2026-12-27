@@ -3,7 +3,7 @@ name = "hr-breaker"
 version = "0.1.4"
 description = "Resume optimization tool for job postings"
 readme = "README.md"
-requires-python = ">=3.10,<3.14"
+requires-python = ">=3.12"
 authors = [{name = "Boris Tseitlin"}, {name = "Claude Code"}]
 license = {text = "MIT"}
 keywords = ["resume", "job", "optimization", "ats", "ai"]
@@ -64,6 +64,9 @@ asyncio_default_fixture_loop_scope = "session"
 asyncio_default_test_loop_scope = "session"
 
 [dependency-groups]
-dev = [
+dev = ["ruff", "pyrefly", "skylos",
     "pytest-asyncio>=1.3.0",
 ]
+
+[tool.uv]
+exclude-newer = "7 days"

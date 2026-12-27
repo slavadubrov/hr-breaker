@@ -282,8 +282,8 @@ async def optimize_resume(
 ## Job Posting:
 Title: {job.title}
 Company: {job.company}
-Requirements: {', '.join(job.requirements)}
-Keywords: {', '.join(job.keywords)}
+Requirements: {", ".join(job.requirements)}
+Keywords: {", ".join(job.keywords)}
 Description: {job.description}
 """
 

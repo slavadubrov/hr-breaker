@@ -6,7 +6,11 @@ import threading
 
 from litellm import aembedding as litellm_aembedding
 
-from hr_breaker.config import get_embedding_api_base, get_settings, has_api_key_for_model
+from hr_breaker.config import (
+    get_embedding_api_base,
+    get_settings,
+    has_api_key_for_model,
+)
 from hr_breaker.models.profile import ProfileDocument
 from hr_breaker.utils.retry import run_with_retry
 
@@ -35,7 +39,9 @@ def _has_embedding_api_key() -> bool:
     return has_api_key_for_model(get_settings().embedding_model)
 
 
-async def vector_scores(job_text: str, documents: list[ProfileDocument]) -> list[float | None]:
+async def vector_scores(
+    job_text: str, documents: list[ProfileDocument]
+) -> list[float | None]:
     """Return embedding cosine similarity of each document against job_text.
 
     Returns [None, ...] if no embedding API key is configured or on error.
@@ -93,7 +99,9 @@ async def vector_scores(job_text: str, documents: list[ProfileDocument]) -> list
 
         raw = [item["embedding"] for item in result.data]
         job_embedding = raw[0]
-        for list_idx, (doc_idx, text) in enumerate(zip(to_embed_indices, to_embed_texts)):
+        for list_idx, (doc_idx, text) in enumerate(
+            zip(to_embed_indices, to_embed_texts)
+        ):
             emb = raw[list_idx + 1]
             key = _cache_key(documents[doc_idx])
             with _cache_lock:

@@ -66,7 +66,6 @@ async def test_run_tracked_agent_reports_usage():
     assert captured[0]["cache_write_tokens"] == 8
 
 
-
 def test_accumulate_usage_totals_skips_unavailable_usage_entries():
     totals = zero_usage_totals()
     updated = accumulate_usage_totals(
@@ -95,7 +94,9 @@ def test_report_usage_marks_zero_only_embedding_usage_unavailable():
     )
 
     with telemetry_reporter(captured.append):
-        report_usage("VectorSimilarityMatcher", "gemini/gemini-embedding-2-preview", usage)
+        report_usage(
+            "VectorSimilarityMatcher", "gemini/gemini-embedding-2-preview", usage
+        )
 
     assert len(captured) == 1
     assert captured[0]["usage_available"] is False

@@ -1,8 +1,5 @@
 """Tests for PDF text extraction."""
 
-import tempfile
-from pathlib import Path
-
 import pytest
 
 from hr_breaker.services.pdf_parser import extract_text_from_pdf

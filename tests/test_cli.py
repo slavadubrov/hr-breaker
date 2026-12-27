@@ -3,8 +3,8 @@ from unittest.mock import AsyncMock, patch
 
 from click.testing import CliRunner
 
-from hr_breaker.cli import cli
 import hr_breaker.config as config_module
+from hr_breaker.cli import cli
 from hr_breaker.models.profile import DocumentExtraction
 from hr_breaker.services.profile_store import ProfileStore
 

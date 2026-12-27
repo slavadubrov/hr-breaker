@@ -1,17 +1,18 @@
 import re
 from datetime import datetime
 from pathlib import Path
+from uuid import uuid4
 
 from hr_breaker.config import get_settings
 from hr_breaker.models import GeneratedPDF
 
-# Pattern: 4 digits, underscore, 4 digits, underscore (e.g. "0312_1423_")
-RUN_ID_PREFIX_RE = re.compile(r"^\d{4}_\d{4}_")
+# Accept legacy MMDD_HHMM names and new IDs with a random suffix.
+RUN_ID_PREFIX_RE = re.compile(r"^\d{4}_\d{4}(?:-[a-f0-9]{12})?_")
 
 
 def generate_run_id() -> str:
-    """Generate a run ID from current timestamp: MMDD_HHMM."""
-    return datetime.now().strftime("%m%d_%H%M")
+    """Keep simultaneous runs in separate files."""
+    return datetime.now().strftime("%m%d_%H%M") + "-" + uuid4().hex[:12]
 
 
 def sanitize_filename(name: str) -> str:
@@ -78,7 +79,7 @@ class PDFStorage:
             m = RUN_ID_PREFIX_RE.match(stem)
             if m:
                 run_id = stem[: m.end() - 1]  # without trailing _
-                stem = stem[m.end():]
+                stem = stem[m.end() :]
 
             parts = stem.split("_")
 
@@ -101,16 +102,18 @@ class PDFStorage:
                 company = parts[0].title() if parts else "Unknown"
                 job_title = "Unknown"
 
-            records.append(GeneratedPDF(
-                path=pdf_path,
-                source_checksum="",
-                company=company,
-                job_title=job_title,
-                timestamp=datetime.fromtimestamp(pdf_path.stat().st_mtime),
-                first_name=first_name,
-                last_name=last_name,
-                run_id=run_id,
-            ))
+            records.append(
+                GeneratedPDF(
+                    path=pdf_path,
+                    source_checksum="",
+                    company=company,
+                    job_title=job_title,
+                    timestamp=datetime.fromtimestamp(pdf_path.stat().st_mtime),
+                    first_name=first_name,
+                    last_name=last_name,
+                    run_id=run_id,
+                )
+            )
 
         # Sort by timestamp (newest first for display)
         records.sort(key=lambda r: r.timestamp, reverse=True)
@@ -118,4 +121,3 @@ class PDFStorage:
 
     def save_record(self, pdf: GeneratedPDF) -> None:
         """No-op - metadata derived from filename/mtime."""
-        pass

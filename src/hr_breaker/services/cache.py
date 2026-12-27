@@ -1,10 +1,13 @@
 import hashlib
 import json
+import logging
 from datetime import datetime
 from pathlib import Path
 
 from hr_breaker.config import get_settings
 from hr_breaker.models import ResumeSource
+
+logger = logging.getLogger(__name__)
 
 
 class ResumeCache:
@@ -47,13 +50,17 @@ class ResumeCache:
 
     def list_all(self) -> list[ResumeSource]:
         resumes = []
-        paths = sorted(self.cache_dir.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+        paths = sorted(
+            self.cache_dir.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True
+        )
         for path in paths:
             try:
                 data = json.loads(path.read_text(encoding="utf-8"))
                 resumes.append(ResumeSource(**data))
-            except Exception:
-                continue
+            except (OSError, ValueError, TypeError) as exc:
+                logger.warning(
+                    "Skipping unreadable cache entry (%s)", type(exc).__name__
+                )
         return resumes
 
 
@@ -83,7 +90,12 @@ class JobCache:
     def put(self, text: str, source: str | None = None) -> str:
         cs = self.checksum(text)
         path = self._path(cs)
-        data = {"checksum": cs, "text": text, "source": source, "timestamp": datetime.now().isoformat()}
+        data = {
+            "checksum": cs,
+            "text": text,
+            "source": source,
+            "timestamp": datetime.now().isoformat(),
+        }
         path.write_text(json.dumps(data), encoding="utf-8")
         path.touch()
         return cs
@@ -100,11 +112,15 @@ class JobCache:
 
     def list_all(self) -> list[dict]:
         jobs = []
-        paths = sorted(self.cache_dir.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+        paths = sorted(
+            self.cache_dir.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True
+        )
         for path in paths:
             try:
                 data = json.loads(path.read_text(encoding="utf-8"))
                 jobs.append(data)
-            except Exception:
-                continue
+            except (OSError, ValueError, TypeError) as exc:
+                logger.warning(
+                    "Skipping unreadable cache entry (%s)", type(exc).__name__
+                )
         return jobs

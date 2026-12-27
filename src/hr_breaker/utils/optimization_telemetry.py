@@ -1,18 +1,20 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass
 from datetime import datetime
-from typing import Any, Callable
+from typing import Any
 
 from hr_breaker.utils.retry import run_with_retry
-
 
 TelemetryReporter = Callable[[dict[str, Any]], None]
 
 
-_reporter: ContextVar[TelemetryReporter | None] = ContextVar("optimization_telemetry_reporter", default=None)
+_reporter: ContextVar[TelemetryReporter | None] = ContextVar(
+    "optimization_telemetry_reporter", default=None
+)
 
 
 @dataclass
@@ -45,7 +47,9 @@ def zero_usage_totals() -> dict[str, int]:
     return asdict(UsageTotals())
 
 
-def accumulate_usage_totals(totals: dict[str, int], usage_entry: dict[str, Any]) -> dict[str, int]:
+def accumulate_usage_totals(
+    totals: dict[str, int], usage_entry: dict[str, Any]
+) -> dict[str, int]:
     updated = dict(totals)
     if usage_entry.get("usage_available") is False:
         return updated
@@ -67,8 +71,14 @@ def _usage_payload(component: str, model_name: str, usage: Any) -> dict[str, Any
     output_tokens = _usage_value(usage, "output_tokens", "completion_tokens")
     cache_read_tokens = _usage_value(usage, "cache_read_tokens")
     cache_write_tokens = _usage_value(usage, "cache_write_tokens")
-    requests = _usage_value(usage, "requests") or (1 if any((input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)) else 0)
-    usage_available = any((input_tokens, output_tokens, cache_read_tokens, cache_write_tokens))
+    requests = _usage_value(usage, "requests") or (
+        1
+        if any((input_tokens, output_tokens, cache_read_tokens, cache_write_tokens))
+        else 0
+    )
+    usage_available = any(
+        (input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)
+    )
     return {
         "timestamp": datetime.now().strftime("%H:%M:%S.%f")[:-3],
         "component": component,

@@ -1,8 +1,17 @@
 # HR-Breaker
 
+![Review a tailored resume for a job. Input, draft and review, export.](docs/workflow.svg)
+
+With [uv](https://docs.astral.sh/uv/) and Make, run these commands from the repository root. Python 3.14 is the default. The PDF tests require Pango and its shared libraries on the library search path.
+
+```sh
+make setup
+make test
+```
+
 Resume optimization tool that transforms any resume into a job-specific, ATS-friendly PDF.
 
-![Python 3.10–3.13](https://img.shields.io/badge/python-3.10--3.13-blue.svg)
+![Python 3.12–3.14](https://img.shields.io/badge/python-3.12--3.14-blue.svg)
 
 ## Features
 

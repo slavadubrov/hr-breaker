@@ -1,12 +1,10 @@
 """Tests for resume cache service."""
 
 import json
-import pytest
-from pathlib import Path
 from unittest.mock import patch
 
-from hr_breaker.services.cache import ResumeCache
 from hr_breaker.models import ResumeSource
+from hr_breaker.services.cache import ResumeCache
 
 
 class TestResumeCache:
@@ -14,7 +12,7 @@ class TestResumeCache:
 
     def test_get_returns_none_for_corrupt_json(self, tmp_path):
         """Cache.get() should return None for corrupt JSON, not raise."""
-        with patch.object(ResumeCache, '__init__', lambda self: None):
+        with patch.object(ResumeCache, "__init__", lambda self: None):
             cache = ResumeCache()
             cache.cache_dir = tmp_path
 
@@ -28,7 +26,7 @@ class TestResumeCache:
 
     def test_get_returns_none_for_invalid_schema(self, tmp_path):
         """Cache.get() should return None for invalid Pydantic schema."""
-        with patch.object(ResumeCache, '__init__', lambda self: None):
+        with patch.object(ResumeCache, "__init__", lambda self: None):
             cache = ResumeCache()
             cache.cache_dir = tmp_path
 
@@ -42,7 +40,7 @@ class TestResumeCache:
 
     def test_get_returns_valid_resume(self, tmp_path):
         """Cache.get() returns resume for valid cache file."""
-        with patch.object(ResumeCache, '__init__', lambda self: None):
+        with patch.object(ResumeCache, "__init__", lambda self: None):
             cache = ResumeCache()
             cache.cache_dir = tmp_path
 
@@ -58,17 +56,16 @@ class TestResumeCache:
 
     def test_get_returns_none_for_missing_file(self, tmp_path):
         """Cache.get() returns None for non-existent checksum."""
-        with patch.object(ResumeCache, '__init__', lambda self: None):
+        with patch.object(ResumeCache, "__init__", lambda self: None):
             cache = ResumeCache()
             cache.cache_dir = tmp_path
 
             result = cache.get("nonexistent")
             assert result is None
 
-
     def test_get_marks_legacy_profile_synthesis_entries(self, tmp_path):
         """Legacy profile-synthesized pasted entries should be hidden as profile sources."""
-        with patch.object(ResumeCache, '__init__', lambda self: None):
+        with patch.object(ResumeCache, "__init__", lambda self: None):
             cache = ResumeCache()
             cache.cache_dir = tmp_path
             legacy = {

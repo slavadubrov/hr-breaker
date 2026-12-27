@@ -2,8 +2,6 @@ import os
 import threading
 import time
 
-import pytest
-
 import hr_breaker.config as config_module
 
 
@@ -28,22 +26,31 @@ class TestSettingsOverride:
 
     def test_override_openai_api_base(self):
         original = os.environ.get("OPENAI_API_BASE")
-        with config_module.settings_override({"openai_api_base": "https://example.test/v1"}):
+        with config_module.settings_override(
+            {"openai_api_base": "https://example.test/v1"}
+        ):
             assert os.environ.get("OPENAI_API_BASE") == "https://example.test/v1"
         assert os.environ.get("OPENAI_API_BASE") == original
 
     def test_override_scoped_openai_api_bases(self):
         original_flash = os.environ.get("FLASH_OPENAI_API_BASE")
         original_embedding = os.environ.get("EMBEDDING_OPENAI_API_BASE")
-        with config_module.settings_override({
-            "flash_openai_api_base": "https://flash.example.test/v1",
-            "embedding_openai_api_base": "https://embed.example.test/v1",
-        }):
-            assert os.environ.get("FLASH_OPENAI_API_BASE") == "https://flash.example.test/v1"
-            assert os.environ.get("EMBEDDING_OPENAI_API_BASE") == "https://embed.example.test/v1"
+        with config_module.settings_override(
+            {
+                "flash_openai_api_base": "https://flash.example.test/v1",
+                "embedding_openai_api_base": "https://embed.example.test/v1",
+            }
+        ):
+            assert (
+                os.environ.get("FLASH_OPENAI_API_BASE")
+                == "https://flash.example.test/v1"
+            )
+            assert (
+                os.environ.get("EMBEDDING_OPENAI_API_BASE")
+                == "https://embed.example.test/v1"
+            )
         assert os.environ.get("FLASH_OPENAI_API_BASE") == original_flash
         assert os.environ.get("EMBEDDING_OPENAI_API_BASE") == original_embedding
-
 
     def test_empty_override_is_noop(self):
         original = config_module.get_settings().pro_model
@@ -55,7 +62,6 @@ class TestSettingsOverride:
         with config_module.settings_override({"pro_model": None}):
             assert config_module.get_settings().pro_model == original
 
-
     def test_overrides_are_serialized_across_threads(self):
         entered: list[str] = []
         first_ready = threading.Event()
@@ -64,15 +70,21 @@ class TestSettingsOverride:
         observed: dict[str, str] = {}
 
         def first_worker():
-            with config_module.settings_override({"openai_api_base": "https://first.example.test/v1"}):
+            with config_module.settings_override(
+                {"openai_api_base": "https://first.example.test/v1"}
+            ):
                 entered.append("first")
                 first_ready.set()
-                assert os.environ.get("OPENAI_API_BASE") == "https://first.example.test/v1"
+                assert (
+                    os.environ.get("OPENAI_API_BASE") == "https://first.example.test/v1"
+                )
                 assert release_first.wait(timeout=2)
 
         def second_worker():
             assert first_ready.wait(timeout=2)
-            with config_module.settings_override({"openai_api_base": "https://second.example.test/v1"}):
+            with config_module.settings_override(
+                {"openai_api_base": "https://second.example.test/v1"}
+            ):
                 entered.append("second")
                 observed["value"] = os.environ.get("OPENAI_API_BASE") or ""
             second_done.set()

@@ -8,12 +8,9 @@ from hr_breaker.models import (
     ValidationResult,
 )
 from hr_breaker.models.resume_data import (
-    ResumeData,
     ContactInfo,
-    Experience,
-    Education,
+    ResumeData,
 )
-
 
 # --- ResumeSource Tests ---
 

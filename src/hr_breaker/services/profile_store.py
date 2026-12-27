@@ -4,7 +4,7 @@ import shutil
 import threading
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 from uuid import uuid4
 
 from hr_breaker.config import get_settings
@@ -19,7 +19,7 @@ class ProfileStore:
     """Persist local profile archives under the cache directory."""
 
     _path_locks_guard = threading.Lock()
-    _path_locks: dict[str, threading.Lock] = {}
+    _path_locks: ClassVar[dict[str, threading.Lock]] = {}
 
     def __init__(self, root_dir: Path | None = None):
         self.root_dir = (root_dir or get_settings().profile_dir).resolve()
@@ -29,8 +29,10 @@ class ProfileStore:
         profiles: list[Profile] = []
         for path in sorted(self.root_dir.glob("*/profile.json")):
             try:
-                profiles.append(Profile.model_validate_json(path.read_text(encoding="utf-8")))
-            except Exception as exc:
+                profiles.append(
+                    Profile.model_validate_json(path.read_text(encoding="utf-8"))
+                )
+            except (OSError, ValueError) as exc:
                 logger.warning("Skipping corrupt profile file %s: %s", path, exc)
                 continue
         return sorted(profiles, key=lambda profile: profile.updated_at, reverse=True)
@@ -44,7 +46,7 @@ class ProfileStore:
             return None
         try:
             return Profile.model_validate_json(path.read_text(encoding="utf-8"))
-        except Exception:
+        except (OSError, ValueError):
             return None
 
     def create_profile(
@@ -82,7 +84,9 @@ class ProfileStore:
         profile = self.get_profile(profile_id)
         if profile is None:
             return None
-        return self.save_profile(profile.model_copy(update={"display_name": display_name.strip()}))
+        return self.save_profile(
+            profile.model_copy(update={"display_name": display_name.strip()})
+        )
 
     def update_profile_details(
         self,
@@ -121,8 +125,12 @@ class ProfileStore:
             return []
         for path in sorted(document_dir.glob("*.json")):
             try:
-                documents.append(ProfileDocument.model_validate_json(path.read_text(encoding="utf-8")))
-            except Exception as exc:
+                documents.append(
+                    ProfileDocument.model_validate_json(
+                        path.read_text(encoding="utf-8")
+                    )
+                )
+            except (OSError, ValueError) as exc:
                 logger.warning("Skipping corrupt document file %s: %s", path, exc)
                 continue
         return sorted(documents, key=lambda document: document.timestamp, reverse=True)
@@ -136,7 +144,7 @@ class ProfileStore:
             return None
         try:
             return ProfileDocument.model_validate_json(path.read_text(encoding="utf-8"))
-        except Exception:
+        except (OSError, ValueError):
             return None
 
     def add_upload(
@@ -221,9 +229,13 @@ class ProfileStore:
             included_by_default=included_by_default,
             metadata=dict(metadata or {}),
         )
-        duplicate = self._find_duplicate_document(profile_id, candidate.checksum, candidate.source_name)
+        duplicate = self._find_duplicate_document(
+            profile_id, candidate.checksum, candidate.source_name
+        )
         base = duplicate or candidate
-        asset_relative_path = self._write_asset(profile_id, base.id, asset_filename, asset_bytes)
+        asset_relative_path = self._write_asset(
+            profile_id, base.id, asset_filename, asset_bytes
+        )
 
         if duplicate is not None:
             new_meta = {**duplicate.metadata, **(metadata or {})}
@@ -255,27 +267,39 @@ class ProfileStore:
         self.save_profile(profile)
         return document
 
-    async def extract_document_content(self, profile_id: str, document_id: str) -> ProfileDocument | None:
+    async def extract_document_content(
+        self, profile_id: str, document_id: str
+    ) -> ProfileDocument | None:
         """Run extraction on a document and persist results in its metadata."""
         doc = self.get_document(profile_id, document_id)
         if doc is None:
             return None
         from hr_breaker.agents.extractor import extract_document
         from hr_breaker.models.profile import extraction_has_signal
+
         try:
             extraction = await extract_document(doc.content_text)
             status = "done" if extraction_has_signal(extraction) else "empty"
-            new_meta = {**doc.metadata, "extraction": extraction.model_dump(), "extraction_status": status}
+            new_meta = {
+                **doc.metadata,
+                "extraction": extraction.model_dump(),
+                "extraction_status": status,
+            }
         except Exception:
             new_meta = {**doc.metadata, "extraction_status": "failed"}
             failed = doc.model_copy(update={"metadata": new_meta})
             if not self._write_document_if_present(profile_id, document_id, failed):
-                logger.info("Skipping failed extraction persistence for deleted document %s", document_id)
+                logger.info(
+                    "Skipping failed extraction persistence for deleted document %s",
+                    document_id,
+                )
                 return None
             raise
         updated = doc.model_copy(update={"metadata": new_meta})
         if not self._write_document_if_present(profile_id, document_id, updated):
-            logger.info("Skipping extraction persistence for deleted document %s", document_id)
+            logger.info(
+                "Skipping extraction persistence for deleted document %s", document_id
+            )
             return None
         return updated
 
@@ -331,7 +355,6 @@ class ProfileStore:
         finally:
             tmp_path.unlink(missing_ok=True)
         return True
-
 
     def _find_duplicate_document(
         self,

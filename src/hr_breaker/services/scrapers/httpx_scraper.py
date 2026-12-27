@@ -22,8 +22,14 @@ class HttpxScraper(BaseScraper):
 
     def __init__(self, max_retries: int | None = None, timeout: float | None = None):
         settings = get_settings()
-        self.max_retries = max_retries if max_retries is not None else settings.scraper_httpx_max_retries
-        self.timeout = timeout if timeout is not None else settings.scraper_httpx_timeout
+        self.max_retries = (
+            max_retries
+            if max_retries is not None
+            else settings.scraper_httpx_max_retries
+        )
+        self.timeout = (
+            timeout if timeout is not None else settings.scraper_httpx_timeout
+        )
 
     def scrape(self, url: str) -> str:
         """Scrape job posting with retry and backoff."""
@@ -60,9 +66,7 @@ class HttpxScraper(BaseScraper):
             "Upgrade-Insecure-Requests": "1",
         }
 
-        with httpx.Client(
-            follow_redirects=True, timeout=self.timeout
-        ) as client:
+        with httpx.Client(follow_redirects=True, timeout=self.timeout) as client:
             response = client.get(url, headers=headers)
             html = response.text
 

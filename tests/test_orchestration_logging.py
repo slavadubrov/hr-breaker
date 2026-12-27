@@ -38,9 +38,7 @@ def test_optimization_settings_summary_lines_are_concise_and_safe():
 
 def test_optimizer_changes_log_message_uses_bullets():
     assert _optimizer_changes_log_message(["First", "Second"]) == (
-        "Optimizer changes:\n"
-        "- First\n"
-        "- Second"
+        "Optimizer changes:\n- First\n- Second"
     )
 
 

@@ -11,28 +11,28 @@ import uvicorn
 from hr_breaker.agents import extract_name, parse_job_posting
 from hr_breaker.config import get_settings
 from hr_breaker.models import (
+    SUPPORTED_LANGUAGES,
     GeneratedPDF,
     JobPosting,
     ResumeSource,
-    SUPPORTED_LANGUAGES,
     get_language_safe,
     resolve_target_language,
 )
 from hr_breaker.models.profile import document_needs_extraction, get_document_extraction
 from hr_breaker.orchestration import optimize_for_job
 from hr_breaker.services import (
-    PDFStorage,
-    scrape_job_posting,
-    ScrapingError,
     CloudflareBlockedError,
+    PDFStorage,
+    ScrapingError,
+    scrape_job_posting,
 )
-from hr_breaker.services.pdf_storage import generate_run_id
 from hr_breaker.services.pdf_parser import load_resume_content
-
+from hr_breaker.services.pdf_storage import generate_run_id
 
 # ---------------------------------------------------------------------------
 # Helpers for extraction state display
 # ---------------------------------------------------------------------------
+
 
 def _format_extraction_state(doc) -> str:
     status = str(doc.metadata.get("extraction_status") or "").lower()
@@ -61,10 +61,10 @@ def _print_extraction_result(doc) -> str:
 # CLI group
 # ---------------------------------------------------------------------------
 
+
 @click.group()
 def cli():
     """HR-Breaker: Optimize resumes for job postings."""
-    pass
 
 
 OUTPUT_DIR = Path("output")
@@ -74,10 +74,10 @@ OUTPUT_DIR = Path("output")
 # profile subcommand group
 # ---------------------------------------------------------------------------
 
+
 @cli.group()
 def profile():
     """Manage profile archives."""
-    pass
 
 
 @profile.command("list")
@@ -88,7 +88,9 @@ def profile_list():
     store = ProfileStore()
     profiles = store.list_profiles()
     if not profiles:
-        click.echo("No profiles found. Create one with: hr-breaker profile create <name>")
+        click.echo(
+            "No profiles found. Create one with: hr-breaker profile create <name>"
+        )
         return
     for p in profiles:
         name_part = f" ({p.full_name})" if p.full_name else ""
@@ -100,8 +102,12 @@ def profile_list():
 @click.argument("name")
 @click.option("--first-name", default=None, help="Candidate first name")
 @click.option("--last-name", default=None, help="Candidate last name")
-@click.option("--instructions", "-i", default=None, help="Standing instructions for the optimizer")
-def profile_create(name: str, first_name: str | None, last_name: str | None, instructions: str | None):
+@click.option(
+    "--instructions", "-i", default=None, help="Standing instructions for the optimizer"
+)
+def profile_create(
+    name: str, first_name: str | None, last_name: str | None, instructions: str | None
+):
     """Create a new profile archive.
 
     NAME: Display name for the profile (e.g. "John Doe")
@@ -109,7 +115,9 @@ def profile_create(name: str, first_name: str | None, last_name: str | None, ins
     from hr_breaker.services.profile_store import ProfileStore
 
     store = ProfileStore()
-    p = store.create_profile(name, first_name=first_name, last_name=last_name, instructions=instructions)
+    p = store.create_profile(
+        name, first_name=first_name, last_name=last_name, instructions=instructions
+    )
     click.echo(f"Created profile: {p.id}  ({p.display_name})")
 
 
@@ -139,13 +147,19 @@ def profile_show(profile_id: str):
     for doc in docs:
         extraction_state = _format_extraction_state(doc)
         incl = "+" if doc.included_by_default else "-"
-        click.echo(f"  [{incl}] {doc.id[:12]}  {doc.title:40s}  [{doc.kind}, {extraction_state}]")
+        click.echo(
+            f"  [{incl}] {doc.id[:12]}  {doc.title:40s}  [{doc.kind}, {extraction_state}]"
+        )
 
 
 @profile.command("add")
 @click.argument("profile_id")
-@click.argument("files", nargs=-1, required=True, type=click.Path(exists=True, path_type=Path))
-@click.option("--extract", is_flag=True, help="Run fact extraction immediately after adding")
+@click.argument(
+    "files", nargs=-1, required=True, type=click.Path(exists=True, path_type=Path)
+)
+@click.option(
+    "--extract", is_flag=True, help="Run fact extraction immediately after adding"
+)
 @click.option("--exclude", is_flag=True, help="Add as excluded by default")
 def profile_add(profile_id: str, files: tuple[Path, ...], extract: bool, exclude: bool):
     """Add one or more files to a profile.
@@ -172,7 +186,7 @@ def profile_add(profile_id: str, files: tuple[Path, ...], extract: bool, exclude
             )
             added_ids.append(doc.id)
             click.echo(f" ok ({doc.id[:12]})")
-        except Exception as exc:
+        except (OSError, ValueError, RuntimeError) as exc:
             click.echo(f" failed: {exc}")
 
     if extract and added_ids:
@@ -192,18 +206,25 @@ def profile_add(profile_id: str, files: tuple[Path, ...], extract: bool, exclude
 
         asyncio.run(run_extract())
     elif added_ids and not extract:
-        click.echo(f"Tip: run 'hr-breaker backfill --profile {profile_id}' to extract facts.")
+        click.echo(
+            f"Tip: run 'hr-breaker backfill --profile {profile_id}' to extract facts."
+        )
 
 
 # ---------------------------------------------------------------------------
 # optimize command
 # ---------------------------------------------------------------------------
 
+
 @cli.command()
-@click.argument("resume_path", required=False, type=click.Path(path_type=Path), default=None)
+@click.argument(
+    "resume_path", required=False, type=click.Path(path_type=Path), default=None
+)
 @click.argument("job_input", required=False, default=None)
 @click.option(
-    "--profile", "-p", "profile_id",
+    "--profile",
+    "-p",
+    "profile_id",
     default=None,
     help="Use a profile archive instead of a resume file.",
 )
@@ -291,7 +312,9 @@ def optimize(
             "  Profile: hr-breaker optimize --profile <id> <job>"
         )
     if profile_id is not None and resume_path is not None:
-        raise click.UsageError("Cannot use both RESUME_PATH and --profile at the same time.")
+        raise click.UsageError(
+            "Cannot use both RESUME_PATH and --profile at the same time."
+        )
 
     # Handle: hr-breaker optimize --profile id <job>  (job ends up in resume_path slot)
     effective_job_input = job_input
@@ -300,7 +323,9 @@ def optimize(
         resume_path = None
 
     if effective_job_input is None:
-        raise click.UsageError("JOB_INPUT is required (URL or path to job description).")
+        raise click.UsageError(
+            "JOB_INPUT is required (URL or path to job description)."
+        )
 
     if resume_path is not None and not resume_path.exists():
         raise click.ClickException(f"Resume file not found: {resume_path}")
@@ -326,7 +351,9 @@ def optimize(
                 debug_html.write_text(optimized.html, encoding="utf-8")
             elif optimized.data:
                 debug_json = debug_dir / f"iteration_{i + 1}.json"
-                debug_json.write_text(optimized.data.model_dump_json(indent=2), encoding="utf-8")
+                debug_json.write_text(
+                    optimized.data.model_dump_json(indent=2), encoding="utf-8"
+                )
             if optimized.pdf_bytes:
                 debug_pdf = debug_dir / f"iteration_{i + 1}.pdf"
                 debug_pdf.write_bytes(optimized.pdf_bytes)
@@ -342,16 +369,22 @@ def optimize(
 
         pre_parsed_job = None
         if profile_id is not None:
-            source, pre_parsed_job = await _build_profile_source(profile_id, job_text, docs_filter=docs)
+            source, pre_parsed_job = await _build_profile_source(
+                profile_id, job_text, docs_filter=docs
+            )
             first_name = source.first_name
             last_name = source.last_name
             resume_lang_code = source.language_code or "en"
             name_str = f"{first_name or ''} {last_name or ''}".strip()
-            click.echo(f"Profile: {profile_id}" + (f"  ({name_str})" if name_str else ""))
+            click.echo(
+                f"Profile: {profile_id}" + (f"  ({name_str})" if name_str else "")
+            )
         else:
             resume_content = load_resume_content(resume_path)
             first_name, last_name, resume_lang_code = await extract_name(resume_content)
-            click.echo(f"Resume: {first_name or 'Unknown'} {last_name or ''} (lang: {resume_lang_code})")
+            click.echo(
+                f"Resume: {first_name or 'Unknown'} {last_name or ''} (lang: {resume_lang_code})"
+            )
             source = ResumeSource(
                 content=resume_content,
                 first_name=first_name,
@@ -362,15 +395,21 @@ def optimize(
         job = pre_parsed_job or await parse_job_posting(job_text)
         click.echo(f"Job: {job.title} at {job.company} (lang: {job.language_code})")
 
-        target_language = resolve_target_language(lang_mode, job.language_code, resume_lang_code)
+        target_language = resolve_target_language(
+            lang_mode, job.language_code, resume_lang_code
+        )
         source_lang = get_language_safe(resume_lang_code)
 
         if debug:
-            debug_dir = pdf_storage.generate_debug_dir(job.company, job.title, run_id=run_id)
+            debug_dir = pdf_storage.generate_debug_dir(
+                job.company, job.title, run_id=run_id
+            )
 
         mode = "sequential" if seq else "parallel"
         shame_mode = " [no-shame]" if no_shame else ""
-        click.echo(f"Optimizing (mode: {mode}{shame_mode}, target: {target_language.english_name})...")
+        click.echo(
+            f"Optimizing (mode: {mode}{shame_mode}, target: {target_language.english_name})..."
+        )
 
         optimized, validation, _ = await optimize_for_job(
             source,
@@ -383,10 +422,18 @@ def optimize(
             language=target_language,
             source_language=source_lang,
         )
-        return first_name, last_name, source, optimized, validation, job, target_language
+        return (
+            first_name,
+            last_name,
+            source,
+            optimized,
+            validation,
+            job,
+            target_language,
+        )
 
-    first_name, last_name, source, optimized, validation, job, target_language = asyncio.run(
-        run_optimization()
+    first_name, last_name, source, optimized, validation, job, target_language = (
+        asyncio.run(run_optimization())
     )
     lang_code = target_language.code
 
@@ -430,8 +477,11 @@ async def _build_profile_source(
     docs_filter: str | None,
 ) -> "tuple[ResumeSource, JobPosting]":
     """Rank profile documents against the job and return (ResumeSource, JobPosting)."""
+    from hr_breaker.services.profile_retrieval import (
+        rank_profile_documents,
+        synthesize_profile_resume_source,
+    )
     from hr_breaker.services.profile_store import ProfileStore
-    from hr_breaker.services.profile_retrieval import rank_profile_documents, synthesize_profile_resume_source
 
     store = ProfileStore()
     p = store.get_profile(profile_id)
@@ -449,7 +499,9 @@ async def _build_profile_source(
         wanted = {d.strip() for d in docs_filter.split(",")}
         selected = [d for d in all_docs if d.id in wanted or d.id[:12] in wanted]
         if not selected:
-            raise click.ClickException(f"No documents matched --docs filter: {docs_filter}")
+            raise click.ClickException(
+                f"No documents matched --docs filter: {docs_filter}"
+            )
     else:
         selected = [d for d in all_docs if d.included_by_default] or all_docs
 
@@ -470,9 +522,18 @@ async def _build_profile_source(
 # backfill command
 # ---------------------------------------------------------------------------
 
+
 @cli.command()
-@click.option("--profile", "-p", "profile_id", default=None, help="Profile ID to backfill (default: all)")
-@click.option("--force", is_flag=True, help="Re-extract even if extraction already exists")
+@click.option(
+    "--profile",
+    "-p",
+    "profile_id",
+    default=None,
+    help="Profile ID to backfill (default: all)",
+)
+@click.option(
+    "--force", is_flag=True, help="Re-extract even if extraction already exists"
+)
 def backfill(profile_id: str | None, force: bool):
     """Extract facts from profile documents that are missing extraction data."""
     from hr_breaker.services.profile_store import ProfileStore
@@ -497,7 +558,9 @@ def backfill(profile_id: str | None, force: bool):
         for p in profiles:
             docs = store.list_documents(p.id)
             pending = [d for d in docs if force or document_needs_extraction(d)]
-            click.echo(f"Profile '{p.display_name}': {len(pending)}/{len(docs)} document(s) to process")
+            click.echo(
+                f"Profile '{p.display_name}': {len(pending)}/{len(docs)} document(s) to process"
+            )
             for doc in pending:
                 total += 1
                 click.echo(f"  {doc.title}...", nl=False)
@@ -519,12 +582,15 @@ def backfill(profile_id: str | None, force: bool):
                     click.echo(f" failed: {exc}")
 
     asyncio.run(run())
-    click.echo(f"\nDone: {done} extracted, {empty} empty, {failed} failed, {total} total")
+    click.echo(
+        f"\nDone: {done} extracted, {empty} empty, {failed} failed, {total} total"
+    )
 
 
 # ---------------------------------------------------------------------------
 # list command
 # ---------------------------------------------------------------------------
+
 
 @cli.command("list")
 def list_history():
@@ -548,6 +614,7 @@ def list_history():
 # serve command
 # ---------------------------------------------------------------------------
 
+
 @cli.command()
 @click.option("--port", "-p", type=int, default=8899, help="Port to serve on")
 @click.option("--open/--no-open", default=True, help="Auto-open browser")
@@ -565,6 +632,7 @@ def serve(port: int, open: bool):
 # ---------------------------------------------------------------------------
 # helpers
 # ---------------------------------------------------------------------------
+
 
 def _get_job_text(job_input: str) -> str:
     """Get job text from URL or file path."""

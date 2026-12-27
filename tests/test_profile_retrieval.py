@@ -33,7 +33,10 @@ async def test_rank_profile_documents_orders_by_relevance_without_embeddings():
         timestamp=datetime(2026, 1, 1),
     )
 
-    with patch("hr_breaker.services.profile_retrieval._vector_scores", return_value=[None, None]):
+    with patch(
+        "hr_breaker.services.profile_retrieval._vector_scores",
+        return_value=[None, None],
+    ):
         ranked = await rank_profile_documents([unrelated, relevant], job)
 
     assert [match.document.title for match in ranked] == ["ML Resume", "Music Club"]
@@ -62,7 +65,10 @@ async def test_rank_profile_documents_returns_all_selected_docs():
         for index in range(3)
     ]
 
-    with patch("hr_breaker.services.profile_retrieval._vector_scores", return_value=[None, None, None]):
+    with patch(
+        "hr_breaker.services.profile_retrieval._vector_scores",
+        return_value=[None, None, None],
+    ):
         ranked = await rank_profile_documents(documents, job)
 
     assert len(ranked) == 3
