@@ -10,7 +10,7 @@ from hr_breaker.config import (
     get_settings,
     has_api_key_for_model,
     required_api_key_env_for_model,
- )
+)
 from hr_breaker.models.profile import (
     DocumentExtraction,
     EducationEntry,
@@ -19,6 +19,7 @@ from hr_breaker.models.profile import (
     ProjectEntry,
     SkillsEntry,
 )
+from hr_breaker.utils.errors import redacted_exception
 from hr_breaker.utils.retry import run_with_retry
 
 logger = logging.getLogger(__name__)
@@ -95,7 +96,9 @@ def _strip_hallucinated_urls(info: PersonalInfo, source_text: str) -> PersonalIn
     for field in ("linkedin", "github", "website"):
         url = getattr(info, field)
         if url and url not in source_text:
-            logger.warning("Stripping hallucinated URL %s=%r (not in source)", field, url)
+            logger.warning(
+                "Stripping hallucinated URL %s=%r (not in source)", field, url
+            )
             updates[field] = None
     valid_other = [u for u in info.other_links if u in source_text]
     if len(valid_other) != len(info.other_links):
@@ -106,6 +109,7 @@ def _strip_hallucinated_urls(info: PersonalInfo, source_text: str) -> PersonalIn
         return info.model_copy(update=updates)
     return info
 
+
 def _ensure_extraction_credentials(model_name: str) -> None:
     required_env = required_api_key_env_for_model(model_name)
     if required_env and not has_api_key_for_model(model_name):
@@ -114,14 +118,15 @@ def _ensure_extraction_credentials(model_name: str) -> None:
         )
 
 
-
 async def _run_category(agent: Agent, doc_text: str, label: str):
     try:
         result = await run_with_retry(agent.run, doc_text)
 
         return result.output
     except Exception as exc:
-        logger.warning("Extraction category '%s' failed: %s", label, exc)
+        logger.exception(
+            "Extraction category '%s' failed", label, exc_info=redacted_exception(exc)
+        )
         return None
 
 
@@ -133,22 +138,75 @@ async def extract_document(content_text: str) -> DocumentExtraction:
     settings = get_model_settings()
 
     agents = [
-        Agent(model, output_type=PersonalInfo, system_prompt=_CONTACT_PROMPT, model_settings=settings),
-        Agent(model, output_type=_SummaryResult, system_prompt=_SUMMARY_PROMPT, model_settings=settings),
-        Agent(model, output_type=_ExperienceResult, system_prompt=_EXPERIENCE_PROMPT, model_settings=settings),
-        Agent(model, output_type=_EducationResult, system_prompt=_EDUCATION_PROMPT, model_settings=settings),
-        Agent(model, output_type=SkillsEntry, system_prompt=_SKILLS_PROMPT, model_settings=settings),
-        Agent(model, output_type=_ProjectsResult, system_prompt=_PROJECTS_PROMPT, model_settings=settings),
-        Agent(model, output_type=_PublicationsResult, system_prompt=_PUBLICATIONS_PROMPT, model_settings=settings),
+        Agent(
+            model,
+            output_type=PersonalInfo,
+            system_prompt=_CONTACT_PROMPT,
+            model_settings=settings,
+        ),
+        Agent(
+            model,
+            output_type=_SummaryResult,
+            system_prompt=_SUMMARY_PROMPT,
+            model_settings=settings,
+        ),
+        Agent(
+            model,
+            output_type=_ExperienceResult,
+            system_prompt=_EXPERIENCE_PROMPT,
+            model_settings=settings,
+        ),
+        Agent(
+            model,
+            output_type=_EducationResult,
+            system_prompt=_EDUCATION_PROMPT,
+            model_settings=settings,
+        ),
+        Agent(
+            model,
+            output_type=SkillsEntry,
+            system_prompt=_SKILLS_PROMPT,
+            model_settings=settings,
+        ),
+        Agent(
+            model,
+            output_type=_ProjectsResult,
+            system_prompt=_PROJECTS_PROMPT,
+            model_settings=settings,
+        ),
+        Agent(
+            model,
+            output_type=_PublicationsResult,
+            system_prompt=_PUBLICATIONS_PROMPT,
+            model_settings=settings,
+        ),
     ]
-    labels = ["contact", "summary", "experience", "education", "skills", "projects", "publications"]
+    labels = [
+        "contact",
+        "summary",
+        "experience",
+        "education",
+        "skills",
+        "projects",
+        "publications",
+    ]
 
-    results = await asyncio.gather(*[
-        _run_category(agent, content_text, label)
-        for agent, label in zip(agents, labels)
-    ])
+    results = await asyncio.gather(
+        *[
+            _run_category(agent, content_text, label)
+            for agent, label in zip(agents, labels)
+        ]
+    )
 
-    contact_r, summary_r, experience_r, education_r, skills_r, projects_r, publications_r = results
+    (
+        contact_r,
+        summary_r,
+        experience_r,
+        education_r,
+        skills_r,
+        projects_r,
+        publications_r,
+    ) = results
     personal_info = contact_r if contact_r else PersonalInfo()
     personal_info = _strip_hallucinated_urls(personal_info, content_text)
     return DocumentExtraction(

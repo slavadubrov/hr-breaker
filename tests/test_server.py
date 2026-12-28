@@ -9,11 +9,11 @@ from httpx import ASGITransport, AsyncClient
 from pydantic_ai.exceptions import ModelHTTPError
 
 import hr_breaker.config as config_module
+import hr_breaker.server as server_module
 from hr_breaker.models.resume import ResumeSource
 from hr_breaker.server import app
 from hr_breaker.services.cache import ResumeCache
 from hr_breaker.services.profile_store import ProfileStore
-import hr_breaker.server as server_module
 
 
 @pytest.fixture(autouse=True)
@@ -27,7 +27,76 @@ def _clean_server_state():
 @pytest.fixture
 def client():
     transport = ASGITransport(app=app)
-    return AsyncClient(transport=transport, base_url="http://test")
+    return AsyncClient(transport=transport, base_url="http://localhost")
+
+
+@pytest.mark.asyncio
+async def test_only_local_clients_can_delete_resumes(client):
+    remote = ASGITransport(app=app, client=("192.0.2.1", 1234))
+    url = "/api/resume/cached/abc"
+    with patch.object(ResumeCache, "delete") as delete:
+        async with AsyncClient(transport=remote, base_url="http://localhost") as other:
+            assert (await other.delete(url)).status_code == 403
+        assert (
+            await client.delete(url, headers={"Origin": "https://example.test"})
+        ).status_code == 403
+        assert (
+            await client.delete(url, headers={"Sec-Fetch-Site": "cross-site"})
+        ).status_code == 403
+        assert (
+            await client.delete(url, headers={"Host": "example.test"})
+        ).status_code == 403
+        delete.assert_not_called()
+        assert (
+            await client.delete(url, headers={"Origin": "http://localhost"})
+        ).status_code == 200
+        delete.assert_called_once_with("abc")
+
+
+@pytest.mark.asyncio
+async def test_provider_value_error_does_not_disclose_payload(client):
+    with patch(
+        "hr_breaker.server.extract_name", side_effect=ValueError("PRIVATE_PAYLOAD")
+    ):
+        response = await client.post("/api/resume/paste", json={"content": "Resume"})
+    assert response.status_code == 400
+    assert "PRIVATE_PAYLOAD" not in response.text
+
+
+@pytest.mark.asyncio
+async def test_provider_failure_does_not_disclose_payload(client, caplog):
+    with patch(
+        "hr_breaker.server.extract_name", side_effect=RuntimeError("PRIVATE_PAYLOAD")
+    ):
+        response = await client.post("/api/resume/paste", json={"content": "Resume"})
+    assert response.status_code == 500
+    assert "PRIVATE_PAYLOAD" not in response.text
+    assert "PRIVATE_PAYLOAD" not in caplog.text
+    assert "RuntimeError" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_extensionless_pdf_uses_multipart_content_type(client):
+    import fitz
+
+    with fitz.open() as pdf:
+        page = pdf.new_page()
+        page.insert_text((50, 50), "Candidate Name")
+        data = pdf.tobytes()
+    with (
+        patch(
+            "hr_breaker.server.extract_name", return_value=("First", "Last", "en")
+        ) as extract,
+        patch.object(ResumeCache, "put"),
+    ):
+        response = await client.post(
+            "/api/resume/upload",
+            files={
+                "file": ("resume", data, "application/pdf; name=resume"),
+            },
+        )
+    assert response.status_code == 200
+    assert "Candidate Name" in extract.call_args.args[0]
 
 
 @pytest.mark.asyncio
@@ -56,8 +125,15 @@ async def test_cached_resumes_empty(client):
 
 
 @pytest.mark.asyncio
-async def test_cached_resumes_include_profile_generated_entries_with_origin(client, tmp_path):
-    visible = ResumeSource(content="Pasted resume", first_name="Jane", filename="pasted", source_type="paste")
+async def test_cached_resumes_include_profile_generated_entries_with_origin(
+    client, tmp_path
+):
+    visible = ResumeSource(
+        content="Pasted resume",
+        first_name="Jane",
+        filename="pasted",
+        source_type="paste",
+    )
     profile_resume = ResumeSource(
         content="Profile: Candidate\n\nProfile-generated resume",
         first_name="Jane",
@@ -65,7 +141,10 @@ async def test_cached_resumes_include_profile_generated_entries_with_origin(clie
         source_profile_id="candidate",
         source_profile_name="Candidate",
     )
-    with patch("hr_breaker.services.cache.get_settings", return_value=MagicMock(cache_dir=tmp_path)):
+    with patch(
+        "hr_breaker.services.cache.get_settings",
+        return_value=MagicMock(cache_dir=tmp_path),
+    ):
         ResumeCache().put(visible)
         ResumeCache().put(profile_resume)
         resp = await client.get("/api/resume/cached")
@@ -76,6 +155,7 @@ async def test_cached_resumes_include_profile_generated_entries_with_origin(clie
     assert data[0]["source_profile_name"] == "Candidate"
     assert data[1]["filename"] == "pasted"
 
+
 @pytest.mark.asyncio
 async def test_resume_upload_applies_llm_overrides(client, monkeypatch):
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
@@ -83,6 +163,7 @@ async def test_resume_upload_applies_llm_overrides(client, monkeypatch):
     monkeypatch.delenv("FLASH_OPENAI_API_BASE", raising=False)
     config_module.clear_settings_cache()
     try:
+
         async def fake_extract_name(content):
             assert content == "John Doe\nSoftware Engineer"
             assert os.environ.get("OPENAI_API_KEY") == "sk-test"
@@ -90,23 +171,34 @@ async def test_resume_upload_applies_llm_overrides(client, monkeypatch):
             assert os.environ.get("FLASH_OPENAI_API_BASE") == "https://example.test/v1"
             return ("John", "Doe", "en")
 
-        with patch("hr_breaker.server.extract_name", new=AsyncMock(side_effect=fake_extract_name)):
+        with patch(
+            "hr_breaker.server.extract_name",
+            new=AsyncMock(side_effect=fake_extract_name),
+        ):
             resp = await client.post(
                 "/api/resume/upload",
-                files={"file": ("resume.txt", b"John Doe\nSoftware Engineer", "text/plain")},
+                files={
+                    "file": ("resume.txt", b"John Doe\nSoftware Engineer", "text/plain")
+                },
                 data={
                     "flash_model": "openai/gpt-5.3-codex",
                     "reasoning_effort": "medium",
                     "api_keys_json": json.dumps({"openai": "sk-test"}),
-                    "providers_json": json.dumps({
-                        "flash": {"provider": "custom", "base_url": "https://example.test/v1"}
-                    }),
+                    "providers_json": json.dumps(
+                        {
+                            "flash": {
+                                "provider": "custom",
+                                "base_url": "https://example.test/v1",
+                            }
+                        }
+                    ),
                 },
             )
         assert resp.status_code == 200
         assert resp.json()["first_name"] == "John"
     finally:
         config_module.clear_settings_cache()
+
 
 @pytest.mark.asyncio
 async def test_resume_upload_rejects_malformed_override_json(client):
@@ -127,6 +219,7 @@ async def test_paste_resume_empty(client):
     resp = await client.post("/api/resume/paste", json={"content": "  "})
     assert resp.status_code == 400
 
+
 @pytest.mark.asyncio
 async def test_paste_resume(client, monkeypatch):
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
@@ -134,6 +227,7 @@ async def test_paste_resume(client, monkeypatch):
     monkeypatch.delenv("FLASH_OPENAI_API_BASE", raising=False)
     config_module.clear_settings_cache()
     try:
+
         async def fake_extract_name(content):
             assert content == "John Doe\nSoftware Engineer"
             assert os.environ.get("OPENAI_API_KEY") == "sk-test"
@@ -141,7 +235,10 @@ async def test_paste_resume(client, monkeypatch):
             assert os.environ.get("FLASH_OPENAI_API_BASE") == "https://example.test/v1"
             return ("John", "Doe", "en")
 
-        with patch("hr_breaker.server.extract_name", new=AsyncMock(side_effect=fake_extract_name)):
+        with patch(
+            "hr_breaker.server.extract_name",
+            new=AsyncMock(side_effect=fake_extract_name),
+        ):
             resp = await client.post(
                 "/api/resume/paste",
                 json={
@@ -150,7 +247,10 @@ async def test_paste_resume(client, monkeypatch):
                     "reasoning_effort": "medium",
                     "api_keys": {"openai": "sk-test"},
                     "providers": {
-                        "flash": {"provider": "custom", "base_url": "https://example.test/v1"}
+                        "flash": {
+                            "provider": "custom",
+                            "base_url": "https://example.test/v1",
+                        }
                     },
                 },
             )
@@ -170,7 +270,9 @@ async def test_upload_resume_with_corrupt_api_key_returns_400(client, monkeypatc
     try:
         resp = await client.post(
             "/api/resume/upload",
-            files={"file": ("resume.txt", b"John Doe\nSoftware Engineer", "text/plain")},
+            files={
+                "file": ("resume.txt", b"John Doe\nSoftware Engineer", "text/plain")
+            },
             data={
                 "api_keys_json": json.dumps({"openrouter": "sk-абc"}),
             },
@@ -189,11 +291,15 @@ async def test_upload_resume_strips_nbsp_in_api_key(client, monkeypatch):
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     config_module.clear_settings_cache()
     try:
+
         async def fake_extract_name(content):
             assert os.environ.get("OPENROUTER_API_KEY") == "sk-clean"
             return ("John", "Doe", "en")
 
-        with patch("hr_breaker.server.extract_name", new=AsyncMock(side_effect=fake_extract_name)):
+        with patch(
+            "hr_breaker.server.extract_name",
+            new=AsyncMock(side_effect=fake_extract_name),
+        ):
             resp = await client.post(
                 "/api/resume/upload",
                 files={"file": ("resume.txt", b"John Doe", "text/plain")},
@@ -207,7 +313,9 @@ async def test_upload_resume_strips_nbsp_in_api_key(client, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_quick_create_profile_paste_with_corrupt_api_key_returns_400(client, monkeypatch, tmp_path):
+async def test_quick_create_profile_paste_with_corrupt_api_key_returns_400(
+    client, monkeypatch, tmp_path
+):
     monkeypatch.setenv("PROFILE_DIR", str(tmp_path))
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     config_module.clear_settings_cache()
@@ -228,14 +336,18 @@ async def test_quick_create_profile_paste_with_corrupt_api_key_returns_400(clien
 
 
 @pytest.mark.asyncio
-async def test_quick_create_profile_upload_with_corrupt_api_key_returns_400(client, monkeypatch, tmp_path):
+async def test_quick_create_profile_upload_with_corrupt_api_key_returns_400(
+    client, monkeypatch, tmp_path
+):
     monkeypatch.setenv("PROFILE_DIR", str(tmp_path))
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     config_module.clear_settings_cache()
     try:
         resp = await client.post(
             "/api/profile/quick-create",
-            files={"file": ("resume.txt", b"John Doe\nSoftware Engineer", "text/plain")},
+            files={
+                "file": ("resume.txt", b"John Doe\nSoftware Engineer", "text/plain")
+            },
             data={"api_keys_json": json.dumps({"openrouter": "sk-абc"})},
         )
         assert resp.status_code == 400
@@ -247,7 +359,9 @@ async def test_quick_create_profile_upload_with_corrupt_api_key_returns_400(clie
 
 
 @pytest.mark.asyncio
-async def test_synthesize_profile_with_corrupt_api_key_returns_400(client, monkeypatch, tmp_path):
+async def test_synthesize_profile_with_corrupt_api_key_returns_400(
+    client, monkeypatch, tmp_path
+):
     monkeypatch.setenv("PROFILE_DIR", str(tmp_path))
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     config_module.clear_settings_cache()
@@ -315,10 +429,13 @@ async def test_cancel_no_active(client):
 
 @pytest.mark.asyncio
 async def test_optimize_missing_resume(client):
-    resp = await client.post("/api/optimize", json={
-        "resume_checksum": "nonexistent",
-        "job_text": "Software engineer at Acme",
-    })
+    resp = await client.post(
+        "/api/optimize",
+        json={
+            "resume_checksum": "nonexistent",
+            "job_text": "Software engineer at Acme",
+        },
+    )
     assert resp.status_code == 400
     assert "not found" in resp.json()["error"].lower()
 
@@ -336,10 +453,13 @@ async def test_optimize_conflict(client):
         "subscribers": [],
     }
 
-    resp = await client.post("/api/optimize", json={
-        "resume_checksum": "some-checksum",
-        "job_text": "Software engineer",
-    })
+    resp = await client.post(
+        "/api/optimize",
+        json={
+            "resume_checksum": "some-checksum",
+            "job_text": "Software engineer",
+        },
+    )
     assert resp.status_code == 409
     assert resp.json()["id"] == "fake-id"
 
@@ -355,8 +475,11 @@ async def test_pdf_not_found(client):
     resp = await client.get("/api/pdf/nonexistent.pdf")
     assert resp.status_code == 404
 
+
 @pytest.mark.asyncio
-async def test_profile_document_upload_rejects_malformed_override_json(client, monkeypatch, tmp_path):
+async def test_profile_document_upload_rejects_malformed_override_json(
+    client, monkeypatch, tmp_path
+):
     monkeypatch.setenv("PROFILE_DIR", str(tmp_path))
     config_module.clear_settings_cache()
     try:
@@ -371,19 +494,24 @@ async def test_profile_document_upload_rejects_malformed_override_json(client, m
 
         assert resp.status_code == 400
         assert "Invalid providers_json" in resp.json()["error"]
+        assert store.list_documents(profile.id) == []
     finally:
         config_module.clear_settings_cache()
 
 
 @pytest.mark.asyncio
-async def test_profile_document_upload_forwards_llm_overrides(client, monkeypatch, tmp_path):
+async def test_profile_document_upload_forwards_llm_overrides(
+    client, monkeypatch, tmp_path
+):
     monkeypatch.setenv("PROFILE_DIR", str(tmp_path))
     config_module.clear_settings_cache()
     try:
         store = ProfileStore()
         profile = store.create_profile("Candidate")
 
-        with patch("hr_breaker.services.extraction_worker.extraction_worker.submit") as mock_submit:
+        with patch(
+            "hr_breaker.services.extraction_worker.extraction_worker.submit"
+        ) as mock_submit:
             resp = await client.post(
                 f"/api/profile/{profile.id}/document",
                 files={"file": ("resume.txt", b"resume text", "text/plain")},
@@ -391,9 +519,14 @@ async def test_profile_document_upload_forwards_llm_overrides(client, monkeypatc
                     "flash_model": "openai/gpt-5.3-codex",
                     "reasoning_effort": "medium",
                     "api_keys_json": json.dumps({"openai": "sk-test"}),
-                    "providers_json": json.dumps({
-                        "flash": {"provider": "custom", "base_url": "https://example.test/v1"}
-                    }),
+                    "providers_json": json.dumps(
+                        {
+                            "flash": {
+                                "provider": "custom",
+                                "base_url": "https://example.test/v1",
+                            }
+                        }
+                    ),
                 },
             )
 
@@ -446,6 +579,7 @@ async def test_check_provider_forwards_request_and_returns_catalog(client):
         base_url="https://example.test/v1",
     )
 
+
 @pytest.mark.asyncio
 async def test_re_extract_profile_forwards_llm_overrides(client, monkeypatch, tmp_path):
     monkeypatch.setenv("PROFILE_DIR", str(tmp_path))
@@ -455,7 +589,9 @@ async def test_re_extract_profile_forwards_llm_overrides(client, monkeypatch, tm
         profile = store.create_profile("Candidate")
         doc = store.add_note(profile.id, title="Resume", content_text="resume text")
 
-        with patch("hr_breaker.services.extraction_worker.extraction_worker.resubmit") as mock_resubmit:
+        with patch(
+            "hr_breaker.services.extraction_worker.extraction_worker.resubmit"
+        ) as mock_resubmit:
             resp = await client.post(
                 f"/api/profile/{profile.id}/extract",
                 json={
@@ -488,7 +624,9 @@ async def test_re_extract_profile_forwards_llm_overrides(client, monkeypatch, tm
 
 
 @pytest.mark.asyncio
-async def test_delete_profile_document_cancels_worker_before_removal(client, monkeypatch, tmp_path):
+async def test_delete_profile_document_cancels_worker_before_removal(
+    client, monkeypatch, tmp_path
+):
     monkeypatch.setenv("PROFILE_DIR", str(tmp_path))
     config_module.clear_settings_cache()
     try:
@@ -496,7 +634,9 @@ async def test_delete_profile_document_cancels_worker_before_removal(client, mon
         profile = store.create_profile("Candidate")
         doc = store.add_note(profile.id, title="Resume", content_text="resume text")
 
-        with patch("hr_breaker.services.extraction_worker.extraction_worker.cancel") as mock_cancel:
+        with patch(
+            "hr_breaker.services.extraction_worker.extraction_worker.cancel"
+        ) as mock_cancel:
             resp = await client.delete(f"/api/profile/{profile.id}/document/{doc.id}")
 
         assert resp.status_code == 200
@@ -504,7 +644,6 @@ async def test_delete_profile_document_cancels_worker_before_removal(client, mon
         assert store.get_document(profile.id, doc.id) is None
     finally:
         config_module.clear_settings_cache()
-
 
 
 @pytest.mark.asyncio
@@ -516,7 +655,9 @@ async def test_synthesize_profile_applies_llm_overrides(client, monkeypatch, tmp
     try:
         store = ProfileStore()
         profile = store.create_profile("Candidate")
-        included_doc = store.add_note(profile.id, title="Resume", content_text="resume text")
+        included_doc = store.add_note(
+            profile.id, title="Resume", content_text="resume text"
+        )
         skipped_doc = store.add_note(
             profile.id,
             title="Archive",
@@ -527,16 +668,23 @@ async def test_synthesize_profile_applies_llm_overrides(client, monkeypatch, tmp
         async def fake_rank_profile_documents(documents, job):
             assert [document.id for document in documents] == [included_doc.id]
             assert os.environ.get("OPENAI_API_KEY") == "sk-test"
-            assert os.environ.get("EMBEDDING_OPENAI_API_BASE") == "https://example.test/v1"
+            assert (
+                os.environ.get("EMBEDDING_OPENAI_API_BASE") == "https://example.test/v1"
+            )
             assert os.environ.get("OPENAI_API_BASE") is None
             return []
 
-        with patch(
-            "hr_breaker.services.profile_retrieval.rank_profile_documents",
-            new=AsyncMock(side_effect=fake_rank_profile_documents),
-        ), patch(
-            "hr_breaker.services.profile_retrieval.synthesize_profile_resume_source",
-            return_value=ResumeSource(content="profile resume", first_name="Jane", last_name="Doe"),
+        with (
+            patch(
+                "hr_breaker.services.profile_retrieval.rank_profile_documents",
+                new=AsyncMock(side_effect=fake_rank_profile_documents),
+            ),
+            patch(
+                "hr_breaker.services.profile_retrieval.synthesize_profile_resume_source",
+                return_value=ResumeSource(
+                    content="profile resume", first_name="Jane", last_name="Doe"
+                ),
+            ),
         ):
             resp = await client.post(
                 f"/api/profile/{profile.id}/synthesize",
@@ -562,9 +710,10 @@ async def test_synthesize_profile_applies_llm_overrides(client, monkeypatch, tmp
         config_module.clear_settings_cache()
 
 
-
 @pytest.mark.asyncio
-async def test_synthesize_profile_rejects_unknown_selected_doc_ids(client, monkeypatch, tmp_path):
+async def test_synthesize_profile_rejects_unknown_selected_doc_ids(
+    client, monkeypatch, tmp_path
+):
     monkeypatch.setenv("PROFILE_DIR", str(tmp_path))
     config_module.clear_settings_cache()
     try:
@@ -594,8 +743,12 @@ def test_build_overrides_maps_scoped_custom_base_urls():
         embedding_model="openai/text-embedding-3-small",
         api_keys={"openai": "sk-test"},
         providers={
-            "flash": server_module.ProviderOverride(provider="custom", base_url="https://example.test/v1"),
-            "embedding": server_module.ProviderOverride(provider="custom", base_url="https://embed.example.test/v1"),
+            "flash": server_module.ProviderOverride(
+                provider="custom", base_url="https://example.test/v1"
+            ),
+            "embedding": server_module.ProviderOverride(
+                provider="custom", base_url="https://embed.example.test/v1"
+            ),
         },
         filter_thresholds={"vector": 0.5},
     )
@@ -634,6 +787,11 @@ def test_normalize_optimization_error_for_custom_provider_none_type_failure():
 
     message = server_module._normalize_optimization_error(exc, req)
 
-    assert "Custom OpenAI-compatible provider request failed before the model returned a usable response" in message
+    assert (
+        "Custom OpenAI-compatible provider request failed before the model returned a usable response"
+        in message
+    )
     assert "flash: http://127.0.0.1:8317/v1" in message
-    assert "openai/gpt-5.4, openai/gpt-5.3-codex, openai/text-embedding-3-small" in message
+    assert (
+        "openai/gpt-5.4, openai/gpt-5.3-codex, openai/text-embedding-3-small" in message
+    )

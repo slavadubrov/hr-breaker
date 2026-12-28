@@ -6,7 +6,9 @@ from hr_breaker.services.extraction_worker import ExtractionWorker
 from hr_breaker.services.profile_store import ProfileStore
 
 
-def test_extraction_worker_applies_overrides_during_background_run(tmp_path, monkeypatch):
+def test_extraction_worker_applies_overrides_during_background_run(
+    tmp_path, monkeypatch
+):
     monkeypatch.setenv("PROFILE_DIR", str(tmp_path))
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.delenv("OPENAI_API_BASE", raising=False)

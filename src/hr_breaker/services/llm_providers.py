@@ -36,10 +36,8 @@ async def fetch_provider_catalog(
     env_var, default_base = _PROVIDER_CONFIG.get(provider, ("", None))
     resolved_key = (api_key or "").strip() or os.environ.get(env_var, "").strip()
 
-    if not resolved_key:
-        # Also check GOOGLE_API_KEY fallback for gemini
-        if provider == "gemini":
-            resolved_key = os.environ.get("GOOGLE_API_KEY", "").strip()
+    if not resolved_key and provider == "gemini":
+        resolved_key = os.environ.get("GOOGLE_API_KEY", "").strip()
 
     if not resolved_key:
         return {
@@ -52,10 +50,14 @@ async def fetch_provider_catalog(
         if provider == "gemini":
             chat, embed = await _fetch_gemini_models(resolved_key)
         elif provider == "anthropic":
-            resolved_base = (base_url or "").strip() or default_base or "https://api.anthropic.com"
+            resolved_base = (
+                (base_url or "").strip() or default_base or "https://api.anthropic.com"
+            )
             chat, embed = await _fetch_anthropic_models(resolved_key, resolved_base)
         else:
-            resolved_base = (base_url or "").strip() or default_base or "https://api.openai.com/v1"
+            resolved_base = (
+                (base_url or "").strip() or default_base or "https://api.openai.com/v1"
+            )
             resolved_base = resolved_base.rstrip("/")
             chat, embed = await _fetch_openai_models(
                 resolved_key, resolved_base, litellm_prefix=_litellm_prefix(provider)
@@ -73,7 +75,11 @@ async def fetch_provider_catalog(
         }
     except (httpx.RequestError, ValueError) as exc:
         return {
-            "status": {"state": "warning", "message": "Connection failed", "detail": str(exc)},
+            "status": {
+                "state": "warning",
+                "message": "Connection failed",
+                "detail": str(exc),
+            },
             "chat_models": [],
             "embedding_models": [],
         }
@@ -123,6 +129,7 @@ async def _fetch_gemini_models(api_key: str) -> tuple[list[dict], list[dict]]:
 
     return _dedup_sort(chat), _dedup_sort(embed)
 
+
 def _anthropic_models_url(base_url: str) -> str:
     normalized = base_url.rstrip("/")
     if normalized.endswith("/v1"):
@@ -130,7 +137,9 @@ def _anthropic_models_url(base_url: str) -> str:
     return f"{normalized}/v1/models"
 
 
-async def _fetch_anthropic_models(api_key: str, base_url: str) -> tuple[list[dict], list[dict]]:
+async def _fetch_anthropic_models(
+    api_key: str, base_url: str
+) -> tuple[list[dict], list[dict]]:
     async with httpx.AsyncClient(timeout=REQUEST_TIMEOUT) as client:
         resp = await client.get(
             _anthropic_models_url(base_url),
@@ -176,10 +185,17 @@ async def _fetch_openai_models(
 
     # Fallback: if no chat models found, treat all as chat
     if not chat and embed:
-        chat = [{"value": f"{litellm_prefix}{e['label']}", "label": e["label"]} for e in embed]
+        chat = [
+            {"value": f"{litellm_prefix}{e['label']}", "label": e["label"]}
+            for e in embed
+        ]
     # Fallback: if no embedding found, offer all raw
     if not embed and data:
-        embed = [{"value": m.get("id", ""), "label": m.get("id", "")} for m in data if m.get("id")]
+        embed = [
+            {"value": m.get("id", ""), "label": m.get("id", "")}
+            for m in data
+            if m.get("id")
+        ]
 
     return _dedup_sort(chat), _dedup_sort(embed)
 

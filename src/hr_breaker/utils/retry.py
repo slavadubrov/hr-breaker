@@ -2,6 +2,7 @@
 
 import logging
 
+from pydantic_ai.exceptions import ModelHTTPError
 from tenacity import (
     before_sleep_log,
     retry,
@@ -9,8 +10,6 @@ from tenacity import (
     stop_after_attempt,
     wait_exponential,
 )
-
-from pydantic_ai.exceptions import ModelHTTPError
 
 from hr_breaker.config import get_settings
 

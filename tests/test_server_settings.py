@@ -1,12 +1,13 @@
 import pytest
-from httpx import AsyncClient, ASGITransport
+from httpx import ASGITransport, AsyncClient
+
 from hr_breaker.server import app
 
 
 @pytest.fixture
 async def client():
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as c:
+    async with AsyncClient(transport=transport, base_url="http://localhost") as c:
         yield c
 
 
@@ -27,7 +28,14 @@ async def test_settings_returns_all_configurable_fields(client):
     assert "api_keys_set" in data
     # Thresholds structure
     thresholds = data["filter_thresholds"]
-    for key in ["hallucination", "keyword", "llm", "vector", "ai_generated", "translation"]:
+    for key in [
+        "hallucination",
+        "keyword",
+        "llm",
+        "vector",
+        "ai_generated",
+        "translation",
+    ]:
         assert key in thresholds
     # API keys are booleans
     keys = data["api_keys_set"]

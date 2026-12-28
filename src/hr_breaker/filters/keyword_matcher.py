@@ -56,7 +56,8 @@ def check_keywords(
     tfidf_scores = dict(zip(feature_names, tfidf_matrix.toarray()[0]))
 
     significant_keywords = {
-        term for term, score in tfidf_scores.items()
+        term
+        for term, score in tfidf_scores.items()
         if score > settings.keyword_tfidf_cutoff
     }
     for kw in job.keywords:
@@ -84,7 +85,7 @@ def check_keywords(
     return KeywordCheckResult(
         score=float(score),
         passed=bool(score >= threshold),
-        missing_keywords=missing_sorted[:settings.keyword_max_missing_display],
+        missing_keywords=missing_sorted[: settings.keyword_max_missing_display],
     )
 
 

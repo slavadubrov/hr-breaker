@@ -1,10 +1,9 @@
 """Tests for PDF storage filename parsing."""
 
-import pytest
-from unittest.mock import patch, MagicMock
 from pathlib import Path
+from unittest.mock import MagicMock, patch
 
-from hr_breaker.services.pdf_storage import PDFStorage, sanitize_filename
+from hr_breaker.services.pdf_storage import PDFStorage
 
 
 class TestListAllWithLanguageSuffix:
@@ -53,3 +52,18 @@ class TestListAllWithLanguageSuffix:
         r = records[0]
         assert r.first_name == "John"
         assert r.last_name == "Doe"
+
+
+def test_run_ids_distinguish_same_minute(tmp_path):
+    from hr_breaker.services.pdf_storage import generate_run_id
+
+    with patch("hr_breaker.services.pdf_storage.datetime") as clock:
+        clock.now.return_value.strftime.return_value = "0312_1423"
+        ids = [generate_run_id(), generate_run_id(), "0312_1423"]
+    with patch("hr_breaker.services.pdf_storage.get_settings") as settings:
+        settings.return_value.output_dir = tmp_path
+        storage = PDFStorage()
+    assert len(set(ids)) == 3
+    for run_id in ids:
+        storage.generate_path(None, None, "Example", "Role", run_id=run_id).touch()
+    assert {pdf.run_id for pdf in storage.list_all()} == set(ids)

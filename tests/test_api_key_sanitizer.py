@@ -73,14 +73,18 @@ class TestSettingsOverrideSanitization:
             os.environ["OPENROUTER_API_KEY"] = self._saved
 
     def test_settings_override_sanitizes_nbsp_key(self):
-        with config_module.settings_override({"api_keys": {"openrouter": "\u00a0\u00a0sk-abc"}}):
+        with config_module.settings_override(
+            {"api_keys": {"openrouter": "\u00a0\u00a0sk-abc"}}
+        ):
             assert os.environ["OPENROUTER_API_KEY"] == "sk-abc"
 
     def test_settings_override_rejects_non_ascii_key(self):
         pre_value = os.environ.get("OPENROUTER_API_KEY")
-        with pytest.raises(ValueError) as exc:
-            with config_module.settings_override({"api_keys": {"openrouter": "sk-абc"}}):
-                pass
+        with (
+            pytest.raises(ValueError) as exc,
+            config_module.settings_override({"api_keys": {"openrouter": "sk-абc"}}),
+        ):
+            pass
         msg = str(exc.value)
         assert "openrouter" in msg
         assert "non-ASCII" in msg

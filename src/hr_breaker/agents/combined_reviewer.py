@@ -8,7 +8,7 @@ from pydantic_ai import Agent, BinaryContent
 from hr_breaker.config import get_flash_model, get_model_settings
 from hr_breaker.models import JobPosting, OptimizedResume
 from hr_breaker.models.language import Language
-from hr_breaker.services.renderer import get_renderer, RenderError
+from hr_breaker.services.renderer import RenderError, get_renderer
 from hr_breaker.utils.optimization_telemetry import run_tracked_agent
 
 
@@ -140,6 +140,7 @@ Return ALL fields:
 - ats_issues: specific ATS failures found
 """
 
+
 @lru_cache
 def get_combined_reviewer_agent() -> Agent:
     agent = Agent(
@@ -202,7 +203,7 @@ async def combined_review(
         return (
             CombinedReviewResult(
                 looks_professional=False,
-                visual_issues=[f"Rendering failed: {str(e)}"],
+                visual_issues=[f"Rendering failed: {e!s}"],
                 visual_feedback=str(e),
                 keyword_score=0.0,
                 experience_score=0.0,
@@ -219,11 +220,11 @@ async def combined_review(
     # Convert to image
     try:
         image_bytes, page_count = pdf_to_image(pdf_bytes)
-    except Exception as e:
+    except (OSError, ValueError, RuntimeError, IndexError) as e:
         return (
             CombinedReviewResult(
                 looks_professional=False,
-                visual_issues=[f"PDF to image conversion failed: {str(e)}"],
+                visual_issues=[f"PDF to image conversion failed: {e!s}"],
                 visual_feedback=str(e),
                 keyword_score=0.0,
                 experience_score=0.0,
@@ -256,8 +257,8 @@ Company: {job.company}
 
 {job.description or job.raw_text}
 
-Required Skills: {', '.join(job.requirements)}
-Keywords: {', '.join(job.keywords)}
+Required Skills: {", ".join(job.requirements)}
+Keywords: {", ".join(job.keywords)}
 
 === RESUME TEXT (for ATS evaluation) ===
 {resume_text}
@@ -286,7 +287,6 @@ This resume is written in {language.english_name}. This is intentional — the c
         ],
         component="LLMChecker",
     )
-
 
     return result.output, pdf_bytes, page_count, render_warnings
 

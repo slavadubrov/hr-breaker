@@ -28,6 +28,7 @@ if "GEMINI_API_KEY" not in os.environ and os.environ.get("GOOGLE_API_KEY"):
 use_patch = "--patch" in sys.argv
 if use_patch:
     from hr_breaker.litellm_patch import apply
+
     apply()
 
 

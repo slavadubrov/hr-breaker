@@ -11,6 +11,7 @@ load_dotenv()
 def event_loop():
     """Create a single event loop for all async tests."""
     import asyncio
+
     loop = asyncio.new_event_loop()
     yield loop
     loop.close()

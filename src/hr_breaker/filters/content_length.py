@@ -7,8 +7,7 @@ from hr_breaker.filters.base import BaseFilter
 from hr_breaker.filters.registry import FilterRegistry
 from hr_breaker.models import FilterResult, JobPosting, OptimizedResume, ResumeSource
 from hr_breaker.models.language import Language
-from hr_breaker.services.length_estimator import estimate_content_length
-from hr_breaker.services.renderer import get_renderer, RenderError
+from hr_breaker.services.renderer import RenderError, get_renderer
 
 
 def check_page2_overflow(pdf_bytes: bytes) -> str | None:
@@ -67,7 +66,7 @@ class ContentLengthChecker(BaseFilter):
                 passed=False,
                 score=0.0,
                 threshold=self.threshold,
-                issues=[f"Rendering failed: {str(e)}"],
+                issues=[f"Rendering failed: {e!s}"],
                 suggestions=["Fix HTML content to allow rendering"],
             )
 

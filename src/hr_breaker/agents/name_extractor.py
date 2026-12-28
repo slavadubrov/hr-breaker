@@ -34,6 +34,12 @@ async def extract_name(content: str) -> tuple[str | None, str | None, str]:
         model_settings=get_model_settings(),
     )
     # Only send first N chars - name should be at the top
-    snippet = content[:settings.agent_name_extractor_chars]
-    result = await run_with_retry(agent.run, f"Extract the name from this resume:\n\n{snippet}")
-    return result.output.first_name, result.output.last_name, result.output.language_code
+    snippet = content[: settings.agent_name_extractor_chars]
+    result = await run_with_retry(
+        agent.run, f"Extract the name from this resume:\n\n{snippet}"
+    )
+    return (
+        result.output.first_name,
+        result.output.last_name,
+        result.output.language_code,
+    )

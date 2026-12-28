@@ -3,10 +3,32 @@ from unittest.mock import AsyncMock, patch
 
 from click.testing import CliRunner
 
-from hr_breaker.cli import cli
 import hr_breaker.config as config_module
+from hr_breaker.cli import _resolve_inputs, cli
 from hr_breaker.models.profile import DocumentExtraction
 from hr_breaker.services.profile_store import ProfileStore
+
+
+def test_profile_uses_single_argument_as_job_path(tmp_path):
+    job = tmp_path / "posting.txt"
+    assert _resolve_inputs(job, None, "profile") == (None, str(job))
+
+
+def test_profile_job_url_preserves_both_slashes():
+    url = "https://example.test/jobs/123"
+    with patch(
+        "hr_breaker.cli._get_job_text", side_effect=RuntimeError("stop")
+    ) as get_text:
+        CliRunner().invoke(cli, ["optimize", "--profile", "alice", url])
+    get_text.assert_called_once_with(url)
+
+
+def test_serve_only_binds_to_loopback():
+    with patch("hr_breaker.cli.uvicorn.run") as run:
+        result = CliRunner().invoke(cli, ["serve", "--no-open"])
+    assert result.exit_code == 0
+    assert run.call_args.kwargs["host"] == "127.0.0.1"
+    assert run.call_args.kwargs["proxy_headers"] is False
 
 
 def test_profile_show_reports_empty_extraction(monkeypatch, tmp_path):

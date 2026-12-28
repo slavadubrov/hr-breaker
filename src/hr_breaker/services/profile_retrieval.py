@@ -12,7 +12,7 @@ Implementation is split across the retrieval/ subpackage:
 """
 
 import logging
-from typing import Iterable
+from collections.abc import Iterable
 
 from hr_breaker.config import get_settings
 from hr_breaker.filters.keyword_matcher import check_keywords
@@ -20,15 +20,22 @@ from hr_breaker.models.job_posting import JobPosting
 from hr_breaker.models.profile import Profile, ProfileDocument, RankedProfileDocument
 from hr_breaker.models.resume import ResumeSource
 from hr_breaker.services.retrieval.lexical import lexical_scores as _lexical_scores_fn
+from hr_breaker.services.retrieval.merger import format_extraction as _format_extraction
+from hr_breaker.services.retrieval.merger import merge_extractions as _merge_extractions
 from hr_breaker.services.retrieval.merger import (
-    format_extraction as _format_extraction,
-    merge_extractions as _merge_extractions,
     synthesize_from_extractions,
     synthesize_from_whole_docs,
 )
-from hr_breaker.services.retrieval.snippets import build_snippet as _build_snippet_fn
 from hr_breaker.services.retrieval.snippets import _job_text
+from hr_breaker.services.retrieval.snippets import build_snippet as _build_snippet_fn
 from hr_breaker.services.retrieval.vector import vector_scores as _vector_scores_fn
+
+__all__ = [
+    "_format_extraction",
+    "_merge_extractions",
+    "rank_profile_documents",
+    "synthesize_profile_resume_source",
+]
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +46,9 @@ def _lexical_scores(job_text: str, documents: list[ProfileDocument]) -> list[flo
     return _lexical_scores_fn(job_text, documents)
 
 
-async def _vector_scores(job_text: str, documents: list[ProfileDocument]) -> list[float | None]:
+async def _vector_scores(
+    job_text: str, documents: list[ProfileDocument]
+) -> list[float | None]:
     return await _vector_scores_fn(job_text, documents)
 
 
@@ -57,10 +66,14 @@ async def rank_profile_documents(
     vec_scores = await _vector_scores(job_text, selected_documents)
 
     ranked: list[RankedProfileDocument] = []
-    for document, lexical_score, vector_score in zip(selected_documents, lex_scores, vec_scores):
+    for document, lexical_score, vector_score in zip(
+        selected_documents, lex_scores, vec_scores
+    ):
         keyword_score = check_keywords(document.content_text, job, threshold=0.0).score
         if vector_score is not None:
-            combined_score = lexical_score * 0.65 + keyword_score * 0.2 + vector_score * 0.15
+            combined_score = (
+                lexical_score * 0.65 + keyword_score * 0.2 + vector_score * 0.15
+            )
         else:
             combined_score = lexical_score * 0.765 + keyword_score * 0.235
         ranked.append(

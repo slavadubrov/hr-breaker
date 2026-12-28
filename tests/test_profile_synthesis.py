@@ -1,5 +1,6 @@
-import pytest
 from unittest.mock import patch
+
+import pytest
 
 from hr_breaker.models import (
     DocumentExtraction,
@@ -21,11 +22,23 @@ from hr_breaker.services.profile_retrieval import (
 
 
 def _make_profile(**kwargs):
-    defaults = dict(id="jane_doe", display_name="Jane Doe", first_name="Jane", last_name="Doe")
+    defaults = {
+        "id": "jane_doe",
+        "display_name": "Jane Doe",
+        "first_name": "Jane",
+        "last_name": "Doe",
+    }
     return Profile(**{**defaults, **kwargs})
 
 
-def _make_doc(profile_id="jane_doe", *, kind="resume", title="Resume", content="some content", metadata=None):
+def _make_doc(
+    profile_id="jane_doe",
+    *,
+    kind="resume",
+    title="Resume",
+    content="some content",
+    metadata=None,
+):
     return ProfileDocument(
         profile_id=profile_id,
         kind=kind,
@@ -49,6 +62,7 @@ def _ranked(doc, score=0.5):
 
 # --- Whole-doc fallback (no extractions) ---
 
+
 def test_fallback_includes_profile_header():
     profile = _make_profile(instructions="Focus on ML.")
     doc = _make_doc(content="Built Python ML systems.")
@@ -65,11 +79,13 @@ def test_fallback_whole_doc_skip_not_bisect():
     profile = _make_profile()
     big = _make_doc(title="Big", content="x" * 15000)
     small = _make_doc(title="Small", content="small content", kind="note")
-    source = synthesize_profile_resume_source(profile, [big, small], [_ranked(big, 0.9), _ranked(small, 0.1)])
+    source = synthesize_profile_resume_source(
+        profile, [big, small], [_ranked(big, 0.9), _ranked(small, 0.1)]
+    )
     # Small doc fits, big is skipped whole
     assert "small content" in source.content
     assert "omitted" in source.content
-    assert "Big" in source.content   # mentioned in omitted note
+    assert "Big" in source.content  # mentioned in omitted note
     # Content must not end mid-word (no bisection)
     assert "x" * 100 not in source.content
 
@@ -94,11 +110,16 @@ def test_fallback_uses_last_name_without_duplication():
 
 # --- Extraction path ---
 
+
 def _extraction(**kwargs):
-    defaults = dict(
-        summary=[], experience=[], education=[],
-        skills=SkillsEntry(), projects=[], publications=[],
-    )
+    defaults = {
+        "summary": [],
+        "experience": [],
+        "education": [],
+        "skills": SkillsEntry(),
+        "projects": [],
+        "publications": [],
+    }
     return DocumentExtraction(**{**defaults, **kwargs})
 
 
@@ -134,7 +155,9 @@ def test_extraction_path_sets_contact_info_in_content():
 
 
 def test_extraction_path_uses_profile_display_name_for_missing_last_name():
-    profile = _make_profile(first_name="Mock", last_name=None, display_name="Mock Candidate")
+    profile = _make_profile(
+        first_name="Mock", last_name=None, display_name="Mock Candidate"
+    )
     ext = _extraction(
         personal_info=PersonalInfo(name="Mock"),
         summary=["Policy researcher."],
@@ -152,7 +175,9 @@ def test_extraction_path_notes_missing_extractions():
     ext = _extraction(summary=["Data scientist."])
     doc_with = _make_doc(title="CV", metadata={"extraction": ext.model_dump()})
     doc_without = _make_doc(title="Note", kind="note", content="extra context")
-    source = synthesize_profile_resume_source(profile, [doc_with, doc_without], [_ranked(doc_with)])
+    source = synthesize_profile_resume_source(
+        profile, [doc_with, doc_without], [_ranked(doc_with)]
+    )
     assert "Data scientist." in source.content
     assert "extraction unavailable" in source.content
     assert "Note" in source.content
@@ -160,8 +185,15 @@ def test_extraction_path_notes_missing_extractions():
 
 # --- _merge_extractions ---
 
+
 def test_merge_deduplicates_experience():
-    exp = ExperienceEntry(employer="Acme", title="Engineer", start="2020", end="Present", bullets=["Built things"])
+    exp = ExperienceEntry(
+        employer="Acme",
+        title="Engineer",
+        start="2020",
+        end="Present",
+        bullets=["Built things"],
+    )
     ext1 = _extraction(experience=[exp])
     ext2 = _extraction(experience=[exp])  # exact duplicate
     merged = _merge_extractions([ext1, ext2])
@@ -176,19 +208,36 @@ def test_merge_deduplicates_skills():
 
 
 def test_merge_sorts_experience_present_first():
-    old = ExperienceEntry(employer="A", title="Dev", start="2015", end="2018", bullets=[])
-    current = ExperienceEntry(employer="B", title="Lead", start="2021", end="Present", bullets=[])
+    old = ExperienceEntry(
+        employer="A", title="Dev", start="2015", end="2018", bullets=[]
+    )
+    current = ExperienceEntry(
+        employer="B", title="Lead", start="2021", end="Present", bullets=[]
+    )
     merged = _merge_extractions([_extraction(experience=[old, current])])
     assert merged.experience[0].end == "Present"
 
 
 # --- _format_extraction ---
 
+
 def test_format_extraction_sections():
     ext = DocumentExtraction(
         summary=["Experienced ML engineer."],
-        experience=[ExperienceEntry(employer="Acme", title="MLE", start="2020", end="Present", bullets=["Led infra"])],
-        education=[EducationEntry(institution="MIT", degree="BS", field="CS", start="2016", end="2020")],
+        experience=[
+            ExperienceEntry(
+                employer="Acme",
+                title="MLE",
+                start="2020",
+                end="Present",
+                bullets=["Led infra"],
+            )
+        ],
+        education=[
+            EducationEntry(
+                institution="MIT", degree="BS", field="CS", start="2016", end="2020"
+            )
+        ],
         skills=SkillsEntry(technical=["Python"], certifications=["AWS SAA"]),
         projects=[],
         publications=["Smith et al. 2023"],
@@ -210,7 +259,9 @@ def test_format_extraction_sections():
 
 def test_format_extraction_contact():
     ext = DocumentExtraction(
-        personal_info=PersonalInfo(email="x@y.com", linkedin="linkedin.com/in/x", github="github.com/x"),
+        personal_info=PersonalInfo(
+            email="x@y.com", linkedin="linkedin.com/in/x", github="github.com/x"
+        ),
     )
     text = _format_extraction(ext)
     assert "## Contact" in text
@@ -224,12 +275,14 @@ def test_merge_contact_first_non_none():
     ext2 = DocumentExtraction(personal_info=PersonalInfo(email="c@d.com", phone="123"))
     merged = _merge_extractions([ext1, ext2])
     assert merged.personal_info.email == "a@b.com"  # first wins
-    assert merged.personal_info.phone == "123"       # filled from second
+    assert merged.personal_info.phone == "123"  # filled from second
 
 
 def test_merge_preserves_name_from_first_extraction():
     """name field must be merged like email/phone — it was previously missing from the loop."""
-    ext1 = DocumentExtraction(personal_info=PersonalInfo(name="Alice Smith", email="alice@example.test"))
+    ext1 = DocumentExtraction(
+        personal_info=PersonalInfo(name="Alice Smith", email="alice@example.test")
+    )
     ext2 = DocumentExtraction(personal_info=PersonalInfo(phone="555-0100"))
     merged = _merge_extractions([ext1, ext2])
     assert merged.personal_info.name == "Alice Smith"
@@ -258,9 +311,23 @@ def test_merge_caps_summaries():
 
 def test_merge_experience_unions_bullets_for_same_role():
     """Same role across two docs should merge bullets, not drop the second entry."""
-    exp1 = ExperienceEntry(employer="Acme", title="Engineer", start="2020", end="2022", bullets=["Built API"])
-    exp2 = ExperienceEntry(employer="Acme", title="Engineer", start="2020", end="2022", bullets=["Led migration"])
-    merged = _merge_extractions([_extraction(experience=[exp1]), _extraction(experience=[exp2])])
+    exp1 = ExperienceEntry(
+        employer="Acme",
+        title="Engineer",
+        start="2020",
+        end="2022",
+        bullets=["Built API"],
+    )
+    exp2 = ExperienceEntry(
+        employer="Acme",
+        title="Engineer",
+        start="2020",
+        end="2022",
+        bullets=["Led migration"],
+    )
+    merged = _merge_extractions(
+        [_extraction(experience=[exp1]), _extraction(experience=[exp2])]
+    )
     assert len(merged.experience) == 1
     bullets = merged.experience[0].bullets
     assert "Built API" in bullets
@@ -269,17 +336,39 @@ def test_merge_experience_unions_bullets_for_same_role():
 
 def test_merge_experience_prefers_more_specific_end_date():
     """When two entries match, the more recent/specific end date wins."""
-    exp_present = ExperienceEntry(employer="Acme", title="Engineer", start="2020", end="Present", bullets=[])
-    exp_old = ExperienceEntry(employer="Acme", title="Engineer", start="2020", end="2022", bullets=[])
-    merged = _merge_extractions([_extraction(experience=[exp_old]), _extraction(experience=[exp_present])])
+    exp_present = ExperienceEntry(
+        employer="Acme", title="Engineer", start="2020", end="Present", bullets=[]
+    )
+    exp_old = ExperienceEntry(
+        employer="Acme", title="Engineer", start="2020", end="2022", bullets=[]
+    )
+    merged = _merge_extractions(
+        [_extraction(experience=[exp_old]), _extraction(experience=[exp_present])]
+    )
     assert merged.experience[0].end == "Present"
 
 
 def test_merge_education_unions_notes_and_fills_dates():
     """Same degree across two docs merges notes and fills in missing dates."""
-    edu1 = EducationEntry(institution="MIT", degree="BS", field="CS", start="2016", end=None, notes=["GPA 3.9"])
-    edu2 = EducationEntry(institution="MIT", degree="BS", field=None, start=None, end="2020", notes=["Dean's list"])
-    merged = _merge_extractions([_extraction(education=[edu1]), _extraction(education=[edu2])])
+    edu1 = EducationEntry(
+        institution="MIT",
+        degree="BS",
+        field="CS",
+        start="2016",
+        end=None,
+        notes=["GPA 3.9"],
+    )
+    edu2 = EducationEntry(
+        institution="MIT",
+        degree="BS",
+        field=None,
+        start=None,
+        end="2020",
+        notes=["Dean's list"],
+    )
+    merged = _merge_extractions(
+        [_extraction(education=[edu1]), _extraction(education=[edu2])]
+    )
     assert len(merged.education) == 1
     edu = merged.education[0]
     assert edu.end == "2020"
@@ -291,12 +380,15 @@ def test_merge_education_unions_notes_and_fills_dates():
 
 # --- Integration: mixed extracted + unextracted docs ---
 
+
 def test_mixed_mode_includes_raw_text_of_unextracted_docs():
     """Selected docs without extraction must still appear as raw text in synthesis output."""
     profile = _make_profile()
     ext = _extraction(summary=["Senior engineer."])
     doc_extracted = _make_doc(title="CV", metadata={"extraction": ext.model_dump()})
-    doc_raw = _make_doc(title="Hackathon note", kind="note", content="Won first place at HackMTL 2024.")
+    doc_raw = _make_doc(
+        title="Hackathon note", kind="note", content="Won first place at HackMTL 2024."
+    )
 
     source = synthesize_profile_resume_source(
         profile,
@@ -334,6 +426,7 @@ def test_mixed_mode_over_budget_unextracted_doc_is_noted():
 
 # --- End-to-end: rank_profile_documents → synthesize_profile_resume_source ---
 
+
 @pytest.mark.asyncio
 async def test_e2e_all_selected_docs_survive_into_source():
     """All selected documents must contribute content to the synthesized resume source.
@@ -355,29 +448,57 @@ async def test_e2e_all_selected_docs_survive_into_source():
     # Two docs with extraction data
     ext_a = _extraction(
         summary=["8 years Python at scale."],
-        experience=[ExperienceEntry(employer="Alpha", title="Lead", start="2018", end="Present", bullets=["UniqueAlphaBullet"])],
+        experience=[
+            ExperienceEntry(
+                employer="Alpha",
+                title="Lead",
+                start="2018",
+                end="Present",
+                bullets=["UniqueAlphaBullet"],
+            )
+        ],
     )
-    ext_b = _extraction(
-        skills=SkillsEntry(technical=["UniqueSkillBeta", "AWS"])
+    ext_b = _extraction(skills=SkillsEntry(technical=["UniqueSkillBeta", "AWS"]))
+    doc_a = _make_doc(
+        title="Main CV",
+        kind="resume",
+        content="Python cloud work",
+        metadata={"extraction": ext_a.model_dump()},
     )
-    doc_a = _make_doc(title="Main CV", kind="resume", content="Python cloud work", metadata={"extraction": ext_a.model_dump()})
-    doc_b = _make_doc(title="Skills doc", kind="note", content="AWS skills", metadata={"extraction": ext_b.model_dump()})
+    doc_b = _make_doc(
+        title="Skills doc",
+        kind="note",
+        content="AWS skills",
+        metadata={"extraction": ext_b.model_dump()},
+    )
 
     # Three docs without extraction (raw text only)
-    doc_c = _make_doc(title="Hackathon", kind="note", content="UniqueHackathonContent won first place")
-    doc_d = _make_doc(title="Paper", kind="paper", content="UniqueResearchPaperAbstract on distributed systems")
-    doc_e = _make_doc(title="Side project", kind="other", content="UniqueProjectContent built in Rust")
+    doc_c = _make_doc(
+        title="Hackathon", kind="note", content="UniqueHackathonContent won first place"
+    )
+    doc_d = _make_doc(
+        title="Paper",
+        kind="paper",
+        content="UniqueResearchPaperAbstract on distributed systems",
+    )
+    doc_e = _make_doc(
+        title="Side project", kind="other", content="UniqueProjectContent built in Rust"
+    )
 
     all_docs = [doc_a, doc_b, doc_c, doc_d, doc_e]
 
     # Mock vector scores (None = no embedding API), still get lexical/keyword scores
-    with patch("hr_breaker.services.profile_retrieval._vector_scores", return_value=[None] * 5):
+    with patch(
+        "hr_breaker.services.profile_retrieval._vector_scores", return_value=[None] * 5
+    ):
         ranked = await rank_profile_documents(all_docs, job)
 
     # rank_profile_documents must return a score for every selected doc
     assert len(ranked) == 5, "rank_profile_documents must score all selected docs"
     ranked_ids = {r.document.id for r in ranked}
-    assert all(d.id in ranked_ids for d in all_docs), "every selected doc must appear in ranked list"
+    assert all(d.id in ranked_ids for d in all_docs), (
+        "every selected doc must appear in ranked list"
+    )
 
     source = synthesize_profile_resume_source(profile, all_docs, ranked)
 
@@ -393,4 +514,6 @@ async def test_e2e_all_selected_docs_survive_into_source():
     ]:
         present = unique_marker in source.content
         noted = doc_title in source.content  # mentioned in "omitted (over budget)" note
-        assert present or noted, f"Doc '{doc_title}' must appear in content or be explicitly noted as omitted"
+        assert present or noted, (
+            f"Doc '{doc_title}' must appear in content or be explicitly noted as omitted"
+        )

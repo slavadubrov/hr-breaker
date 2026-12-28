@@ -18,20 +18,24 @@ def _tokenize(value: str) -> set[str]:
 
 
 def _job_text(job: JobPosting) -> str:
-    return "\n".join([
-        f"Title: {job.title}",
-        f"Company: {job.company}",
-        f"Requirements: {', '.join(job.requirements)}",
-        f"Keywords: {', '.join(job.keywords)}",
-        f"Description: {job.description or ''}",
-    ])
+    return "\n".join(
+        [
+            f"Title: {job.title}",
+            f"Company: {job.company}",
+            f"Requirements: {', '.join(job.requirements)}",
+            f"Keywords: {', '.join(job.keywords)}",
+            f"Description: {job.description or ''}",
+        ]
+    )
 
 
 def _segment_candidates(text: str) -> list[str]:
     lines = [line.strip(" \t•*-–") for line in text.splitlines()]
     filtered = [line for line in lines if line]
     if not filtered:
-        filtered = [chunk.strip() for chunk in re.split(r"\n\s*\n", text) if chunk.strip()]
+        filtered = [
+            chunk.strip() for chunk in re.split(r"\n\s*\n", text) if chunk.strip()
+        ]
     return filtered[:80]
 
 
@@ -43,7 +47,9 @@ def _score_segment(segment: str, job_terms: set[str], keywords: set[str]) -> flo
     if not segment_terms:
         return 0.0
     overlap = len(segment_terms & job_terms) / max(len(job_terms), 1)
-    keyword_hits = len(segment_terms & keywords) / max(len(keywords), 1) if keywords else 0.0
+    keyword_hits = (
+        len(segment_terms & keywords) / max(len(keywords), 1) if keywords else 0.0
+    )
     length_bonus = min(len(normalized), 220) / 2200
     return overlap * 0.6 + keyword_hits * 0.3 + length_bonus
 
@@ -59,8 +65,14 @@ def build_snippet(document: ProfileDocument, job: JobPosting) -> str:
         (segment, _score_segment(segment, job_terms, keywords), index)
         for index, segment in enumerate(segments)
     ]
-    best = sorted(scored_segments, key=lambda item: (item[1], -item[2]), reverse=True)[:3]
-    ordered = [segment for segment, score, index in sorted(best, key=lambda item: item[2]) if score > 0]
+    best = sorted(scored_segments, key=lambda item: (item[1], -item[2]), reverse=True)[
+        :3
+    ]
+    ordered = [
+        segment
+        for segment, score, index in sorted(best, key=lambda item: item[2])
+        if score > 0
+    ]
     if not ordered:
         ordered = sorted(segments[:10], key=len, reverse=True)[:2]
     snippet = "\n".join(ordered)

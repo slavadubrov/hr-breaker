@@ -1,8 +1,8 @@
 """Tests for translation functionality: language model, orchestration, PDF naming."""
 
+from unittest.mock import AsyncMock, MagicMock, patch
+
 import pytest
-from unittest.mock import AsyncMock, patch, MagicMock
-from pathlib import Path
 
 from hr_breaker.models import (
     JobPosting,
@@ -10,13 +10,12 @@ from hr_breaker.models import (
     ResumeSource,
 )
 from hr_breaker.models.language import (
-    Language,
-    SUPPORTED_LANGUAGES,
     DEFAULT_LANGUAGE,
+    SUPPORTED_LANGUAGES,
+    Language,
     get_language,
 )
-from hr_breaker.services.pdf_storage import PDFStorage, sanitize_filename
-
+from hr_breaker.services.pdf_storage import PDFStorage
 
 # ── Language model tests ──────────────────────────────────────────────────────
 
@@ -91,36 +90,49 @@ def source_resume():
     return ResumeSource(content="John Doe\nPython developer with 5 years experience")
 
 
-
-
 # ── Orchestration optimize_for_job translation integration ────────────────────
 
 
 class TestOptimizeForJobTranslation:
     @pytest.mark.asyncio
-    async def test_language_passed_to_optimizer_for_russian(self, source_resume, job_posting):
+    async def test_language_passed_to_optimizer_for_russian(
+        self, source_resume, job_posting
+    ):
         """optimize_for_job should pass Russian language to optimize_resume."""
         russian = get_language("ru")
         mock_optimized = OptimizedResume(
             html="<div>Русский</div>",
             source_checksum=source_resume.checksum,
-            pdf_text="Русский", pdf_bytes=b"pdf",
+            pdf_text="Русский",
+            pdf_bytes=b"pdf",
         )
 
-        with patch("hr_breaker.orchestration.optimize_resume", new_callable=AsyncMock) as mock_opt, \
-             patch("hr_breaker.orchestration._render_and_extract") as mock_render, \
-             patch("hr_breaker.orchestration.run_filters", new_callable=AsyncMock) as mock_filters:
+        with (
+            patch(
+                "hr_breaker.orchestration.optimize_resume", new_callable=AsyncMock
+            ) as mock_opt,
+            patch("hr_breaker.orchestration._render_and_extract") as mock_render,
+            patch(
+                "hr_breaker.orchestration.run_filters", new_callable=AsyncMock
+            ) as mock_filters,
+        ):
+            from hr_breaker.models import FilterResult, ValidationResult
 
-            from hr_breaker.models import ValidationResult, FilterResult
             mock_opt.return_value = mock_optimized
             mock_render.return_value = mock_optimized
-            mock_filters.return_value = ValidationResult(results=[
-                FilterResult(filter_name="test", passed=True, score=1.0),
-            ])
+            mock_filters.return_value = ValidationResult(
+                results=[
+                    FilterResult(filter_name="test", passed=True, score=1.0),
+                ]
+            )
 
             from hr_breaker.orchestration import optimize_for_job
+
             await optimize_for_job(
-                source_resume, job=job_posting, language=russian, max_iterations=1,
+                source_resume,
+                job=job_posting,
+                language=russian,
+                max_iterations=1,
             )
 
             assert mock_opt.call_args.kwargs.get("language") == russian
@@ -131,23 +143,36 @@ class TestOptimizeForJobTranslation:
         mock_optimized = OptimizedResume(
             html="<div>English</div>",
             source_checksum=source_resume.checksum,
-            pdf_text="English", pdf_bytes=b"pdf",
+            pdf_text="English",
+            pdf_bytes=b"pdf",
         )
 
-        with patch("hr_breaker.orchestration.optimize_resume", new_callable=AsyncMock) as mock_opt, \
-             patch("hr_breaker.orchestration._render_and_extract") as mock_render, \
-             patch("hr_breaker.orchestration.run_filters", new_callable=AsyncMock) as mock_filters:
+        with (
+            patch(
+                "hr_breaker.orchestration.optimize_resume", new_callable=AsyncMock
+            ) as mock_opt,
+            patch("hr_breaker.orchestration._render_and_extract") as mock_render,
+            patch(
+                "hr_breaker.orchestration.run_filters", new_callable=AsyncMock
+            ) as mock_filters,
+        ):
+            from hr_breaker.models import FilterResult, ValidationResult
 
-            from hr_breaker.models import ValidationResult, FilterResult
             mock_opt.return_value = mock_optimized
             mock_render.return_value = mock_optimized
-            mock_filters.return_value = ValidationResult(results=[
-                FilterResult(filter_name="test", passed=True, score=1.0),
-            ])
+            mock_filters.return_value = ValidationResult(
+                results=[
+                    FilterResult(filter_name="test", passed=True, score=1.0),
+                ]
+            )
 
             from hr_breaker.orchestration import optimize_for_job
+
             await optimize_for_job(
-                source_resume, job=job_posting, language=None, max_iterations=1,
+                source_resume,
+                job=job_posting,
+                language=None,
+                max_iterations=1,
             )
 
             assert mock_opt.call_args.kwargs.get("language") is None
@@ -159,23 +184,36 @@ class TestOptimizeForJobTranslation:
         mock_optimized = OptimizedResume(
             html="<div>English</div>",
             source_checksum=source_resume.checksum,
-            pdf_text="English", pdf_bytes=b"pdf",
+            pdf_text="English",
+            pdf_bytes=b"pdf",
         )
 
-        with patch("hr_breaker.orchestration.optimize_resume", new_callable=AsyncMock) as mock_opt, \
-             patch("hr_breaker.orchestration._render_and_extract") as mock_render, \
-             patch("hr_breaker.orchestration.run_filters", new_callable=AsyncMock) as mock_filters:
+        with (
+            patch(
+                "hr_breaker.orchestration.optimize_resume", new_callable=AsyncMock
+            ) as mock_opt,
+            patch("hr_breaker.orchestration._render_and_extract") as mock_render,
+            patch(
+                "hr_breaker.orchestration.run_filters", new_callable=AsyncMock
+            ) as mock_filters,
+        ):
+            from hr_breaker.models import FilterResult, ValidationResult
 
-            from hr_breaker.models import ValidationResult, FilterResult
             mock_opt.return_value = mock_optimized
             mock_render.return_value = mock_optimized
-            mock_filters.return_value = ValidationResult(results=[
-                FilterResult(filter_name="test", passed=True, score=1.0),
-            ])
+            mock_filters.return_value = ValidationResult(
+                results=[
+                    FilterResult(filter_name="test", passed=True, score=1.0),
+                ]
+            )
 
             from hr_breaker.orchestration import optimize_for_job
+
             await optimize_for_job(
-                source_resume, job=job_posting, language=english, max_iterations=1,
+                source_resume,
+                job=job_posting,
+                language=english,
+                max_iterations=1,
             )
 
             assert mock_opt.call_args.kwargs.get("language") == english
@@ -198,7 +236,9 @@ class TestPDFStorageLanguagePostfix:
         with patch("hr_breaker.services.pdf_storage.get_settings") as mock_settings:
             mock_settings.return_value = MagicMock(output_dir=tmp_path)
             storage = PDFStorage()
-            path = storage.generate_path("John", "Doe", "Acme", "Engineer", lang_code="ru")
+            path = storage.generate_path(
+                "John", "Doe", "Acme", "Engineer", lang_code="ru"
+            )
             assert path.name == "john_doe_acme_engineer_ru.pdf"
 
     def test_generate_path_explicit_english(self, tmp_path):
@@ -206,7 +246,9 @@ class TestPDFStorageLanguagePostfix:
         with patch("hr_breaker.services.pdf_storage.get_settings") as mock_settings:
             mock_settings.return_value = MagicMock(output_dir=tmp_path)
             storage = PDFStorage()
-            path = storage.generate_path("John", "Doe", "Acme", "Engineer", lang_code="en")
+            path = storage.generate_path(
+                "John", "Doe", "Acme", "Engineer", lang_code="en"
+            )
             assert path.name == "john_doe_acme_engineer_en.pdf"
 
     def test_generate_path_no_role(self, tmp_path):
@@ -222,8 +264,12 @@ class TestPDFStorageLanguagePostfix:
         with patch("hr_breaker.services.pdf_storage.get_settings") as mock_settings:
             mock_settings.return_value = MagicMock(output_dir=tmp_path)
             storage = PDFStorage()
-            path_en = storage.generate_path("John", "Doe", "Acme", "Dev", lang_code="en")
-            path_ru = storage.generate_path("John", "Doe", "Acme", "Dev", lang_code="ru")
+            path_en = storage.generate_path(
+                "John", "Doe", "Acme", "Dev", lang_code="en"
+            )
+            path_ru = storage.generate_path(
+                "John", "Doe", "Acme", "Dev", lang_code="ru"
+            )
             assert path_en != path_ru
             assert path_en.stem.endswith("_en")
             assert path_ru.stem.endswith("_ru")
@@ -236,6 +282,7 @@ class TestTranslationConfig:
     def test_default_language_setting(self, monkeypatch):
         monkeypatch.delenv("DEFAULT_LANGUAGE", raising=False)
         from hr_breaker.config import Settings, get_settings
+
         get_settings.cache_clear()
         s = Settings()
         assert s.default_language == "from_job"
