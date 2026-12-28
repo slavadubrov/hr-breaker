@@ -1,3 +1,5 @@
+import logging
+
 from litellm import aembedding as litellm_aembedding
 
 from hr_breaker.config import get_embedding_api_base, get_settings
@@ -5,8 +7,11 @@ from hr_breaker.filters.base import BaseFilter
 from hr_breaker.filters.registry import FilterRegistry
 from hr_breaker.models import FilterResult, JobPosting, OptimizedResume, ResumeSource
 from hr_breaker.models.language import Language
+from hr_breaker.utils.errors import redacted_exception
 from hr_breaker.utils.optimization_telemetry import report_usage
 from hr_breaker.utils.retry import run_with_retry
+
+logger = logging.getLogger(__name__)
 
 
 @FilterRegistry.register
@@ -67,12 +72,13 @@ class VectorSimilarityMatcher(BaseFilter):
             )
             embeddings = [item["embedding"] for item in result.data]
         except Exception as e:
+            logger.exception("Embedding failed", exc_info=redacted_exception(e))
             return FilterResult(
                 filter_name=self.name,
                 passed=True,
                 score=1.0,
                 threshold=self.threshold,
-                issues=[f"Embedding API error: {e}"],
+                issues=[f"Embedding API error: {type(e).__name__}"],
                 suggestions=[],
             )
 

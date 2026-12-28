@@ -4,6 +4,8 @@
 
 With [uv](https://docs.astral.sh/uv/) and Make, run these commands from the repository root. Python 3.14 is the default. The PDF tests require Pango and its shared libraries on the library search path.
 
+The temporary Pillow pin uses the upstream fix for GHSA-rr9w-vmjp-9cg9. Install Git, a C compiler and the libjpeg and zlib development headers before running setup. Switch back to PyPI after a release includes the fix.
+
 ```sh
 make setup
 make test
@@ -56,7 +58,7 @@ uv run hr-breaker serve
 
 ### Web UI
 
-Launch with `uv run hr-breaker serve` (default: http://localhost:8899)
+Launch with `uv run hr-breaker serve` (default: http://localhost:8899). The web UI accepts local requests from the same origin. Keep it on your own machine. Anyone with local access can use the API.
 
 1. Drop a file or paste text to create a resume profile (or click an existing one)
 2. Enter job URL or paste description

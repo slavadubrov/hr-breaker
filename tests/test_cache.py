@@ -3,8 +3,30 @@
 import json
 from unittest.mock import patch
 
+import pytest
+
 from hr_breaker.models import ResumeSource
 from hr_breaker.services.cache import ResumeCache
+
+
+def test_cache_refuses_path_components_and_links(tmp_path):
+    with patch.object(ResumeCache, "__init__", lambda self: None):
+        cache = ResumeCache()
+        cache.cache_dir = tmp_path / "cache"
+        cache.cache_dir.mkdir()
+        source = ResumeSource(content="Private resume")
+        outside = tmp_path / "outside.json"
+        outside.write_text(source.model_dump_json())
+        link = cache.cache_dir / f"{source.checksum}.json"
+        link.symlink_to(outside)
+        assert cache.get("../outside") is None
+        assert cache.get(source.checksum) is None
+        assert cache.list_all() == []
+        cache.delete("../outside")
+        assert outside.is_file()
+        with pytest.raises(ValueError):
+            cache.put(source)
+        assert link.is_symlink()
 
 
 class TestResumeCache:

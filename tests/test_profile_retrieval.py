@@ -1,10 +1,12 @@
 from datetime import datetime
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
 from hr_breaker.models import JobPosting, ProfileDocument
 from hr_breaker.services.profile_retrieval import rank_profile_documents
+from hr_breaker.services.retrieval import vector
 
 
 @pytest.mark.asyncio
@@ -72,3 +74,32 @@ async def test_rank_profile_documents_returns_all_selected_docs():
         ranked = await rank_profile_documents(documents, job)
 
     assert len(ranked) == 3
+
+
+@pytest.mark.asyncio
+async def test_embeddings_are_reused_only_for_the_same_model(monkeypatch):
+    doc = ProfileDocument(
+        profile_id="p", title="Title", source_name="doc", content_text="Text"
+    )
+    settings = SimpleNamespace(embedding_model="one", embedding_output_dimensionality=2)
+    monkeypatch.setattr(vector, "_embedding_cache", {})
+    monkeypatch.setattr(vector, "get_settings", lambda: settings)
+    monkeypatch.setattr(vector, "get_embedding_api_base", lambda: None)
+    monkeypatch.setattr(vector, "_has_embedding_api_key", lambda: True)
+    backend = AsyncMock(
+        side_effect=[
+            SimpleNamespace(data=[{"embedding": [1, 0]}, {"embedding": [1, 0]}]),
+            SimpleNamespace(data=[{"embedding": [1, 0]}]),
+            SimpleNamespace(data=[{"embedding": [1, 0]}, {"embedding": [0, 1]}]),
+        ]
+    )
+    monkeypatch.setattr(vector, "run_with_retry", backend)
+    assert await vector.vector_scores("Job", [doc]) == [1.0]
+    assert await vector.vector_scores("Job", [doc]) == [1.0]
+    settings.embedding_model = "two"
+    assert await vector.vector_scores("Job", [doc]) == [0.5]
+    assert [call.kwargs["input"] for call in backend.await_args_list] == [
+        ["Job", "Text"],
+        ["Job"],
+        ["Job", "Text"],
+    ]

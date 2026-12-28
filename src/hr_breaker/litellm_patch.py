@@ -86,6 +86,67 @@ def _patched_ensure_initialized_and_enqueue(
     _ORIGINAL_ENSURE_INITIALIZED_AND_ENQUEUE(self, async_coroutine)
 
 
+def _request_messages(message: ModelRequest) -> list[dict[str, Any]]:
+    litellm_messages = []
+    for part in message.parts:
+        if isinstance(part, SystemPromptPart):
+            litellm_messages.append({"role": "system", "content": part.content})
+        elif isinstance(part, UserPromptPart):
+            litellm_messages.append(
+                {"role": "user", "content": _convert_user_content(part.content)}
+            )
+        elif isinstance(part, ToolReturnPart):
+            litellm_messages.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": _guard_tool_call_id(t=part),
+                    "content": part.model_response_str(),
+                }
+            )
+        elif isinstance(part, RetryPromptPart):
+            if part.tool_name is None:
+                litellm_messages.append(
+                    {"role": "user", "content": part.model_response()}
+                )
+            else:
+                litellm_messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": _guard_tool_call_id(t=part),
+                        "content": part.model_response(),
+                    }
+                )
+
+    return litellm_messages
+
+
+def _assistant_message(message: ModelResponse) -> dict[str, Any]:
+    message_content = None
+    tool_calls = []
+
+    for part in message.parts:
+        if isinstance(part, TextPart):
+            message_content = part.content
+        elif isinstance(part, ToolCallPart):
+            tool_calls.append(
+                {
+                    "id": _guard_tool_call_id(t=part),
+                    "type": "function",
+                    "function": {
+                        "name": part.tool_name,
+                        "arguments": part.args_as_json_str(),
+                    },
+                }
+            )
+
+    assistant_message: dict[str, Any] = {"role": "assistant"}
+    if message_content:
+        assistant_message["content"] = message_content
+    if tool_calls:
+        assistant_message["tool_calls"] = tool_calls
+    return assistant_message
+
+
 async def _patched_map_messages(
     self, messages: list[ModelMessage]
 ) -> list[dict[str, Any]]:
@@ -94,60 +155,9 @@ async def _patched_map_messages(
 
     for message in messages:
         if isinstance(message, ModelRequest):
-            for part in message.parts:
-                if isinstance(part, SystemPromptPart):
-                    litellm_messages.append({"role": "system", "content": part.content})
-                elif isinstance(part, UserPromptPart):
-                    litellm_messages.append(
-                        {"role": "user", "content": _convert_user_content(part.content)}
-                    )
-                elif isinstance(part, ToolReturnPart):
-                    litellm_messages.append(
-                        {
-                            "role": "tool",
-                            "tool_call_id": _guard_tool_call_id(t=part),
-                            "content": part.model_response_str(),
-                        }
-                    )
-                elif isinstance(part, RetryPromptPart):
-                    if part.tool_name is None:
-                        litellm_messages.append(
-                            {"role": "user", "content": part.model_response()}
-                        )
-                    else:
-                        litellm_messages.append(
-                            {
-                                "role": "tool",
-                                "tool_call_id": _guard_tool_call_id(t=part),
-                                "content": part.model_response(),
-                            }
-                        )
-
+            litellm_messages.extend(_request_messages(message))
         elif isinstance(message, ModelResponse):
-            message_content = None
-            tool_calls = []
-
-            for part in message.parts:
-                if isinstance(part, TextPart):
-                    message_content = part.content
-                elif isinstance(part, ToolCallPart):
-                    tool_calls.append(
-                        {
-                            "id": _guard_tool_call_id(t=part),
-                            "type": "function",
-                            "function": {
-                                "name": part.tool_name,
-                                "arguments": part.args_as_json_str(),
-                            },
-                        }
-                    )
-
-            assistant_message: dict[str, Any] = {"role": "assistant"}
-            if message_content:
-                assistant_message["content"] = message_content
-            if tool_calls:
-                assistant_message["tool_calls"] = tool_calls
-            litellm_messages.append(assistant_message)
+            litellm_messages.append(_assistant_message(message))
 
     # Merge all system parts into one message (some providers, e.g. Qwen, reject
     # multiple system messages even when they appear at the start).

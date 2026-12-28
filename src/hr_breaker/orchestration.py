@@ -144,6 +144,15 @@ async def run_filters(
     return ValidationResult(results=results)
 
 
+async def _resolve_job(job: JobPosting | None, job_text: str | None) -> JobPosting:
+    if job is None:
+        if job_text is None:
+            raise ValueError("Either job_text or job must be provided")
+        with log_time("parse_job_posting"):
+            job = await parse_job_posting(job_text)
+    return job
+
+
 async def optimize_for_job(
     source: ResumeSource,
     job_text: str | None = None,
@@ -189,11 +198,7 @@ async def optimize_for_job(
 
     renderer = HTMLRenderer()
 
-    if job is None:
-        if job_text is None:
-            raise ValueError("Either job_text or job must be provided")
-        with log_time("parse_job_posting"):
-            job = await parse_job_posting(job_text)
+    job = await _resolve_job(job, job_text)
     optimized = None
     validation = None
     last_attempt: str | None = None

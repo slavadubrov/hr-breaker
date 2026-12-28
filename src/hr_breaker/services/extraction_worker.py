@@ -7,6 +7,8 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING, Literal
 
+from hr_breaker.utils.errors import redacted_exception
+
 if TYPE_CHECKING:
     from hr_breaker.models.profile import ProfileDocument
     from hr_breaker.services.profile_store import ProfileStore
@@ -163,9 +165,14 @@ class ExtractionWorker:
             with self._lock:
                 self._status[doc_id] = "error"
             self.log_queue.put(
-                {"level": "ERROR", "message": f"Extraction failed ({label}): {exc}"}
+                {
+                    "level": "ERROR",
+                    "message": f"Extraction failed ({label}): {type(exc).__name__}",
+                }
             )
-            logger.error("Extraction failed for '%s': %s", label, exc)
+            logger.exception(
+                "Document extraction failed", exc_info=redacted_exception(exc)
+            )
 
 
 # Module-level singleton

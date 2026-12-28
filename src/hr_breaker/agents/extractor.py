@@ -19,6 +19,7 @@ from hr_breaker.models.profile import (
     ProjectEntry,
     SkillsEntry,
 )
+from hr_breaker.utils.errors import redacted_exception
 from hr_breaker.utils.retry import run_with_retry
 
 logger = logging.getLogger(__name__)
@@ -123,7 +124,9 @@ async def _run_category(agent: Agent, doc_text: str, label: str):
 
         return result.output
     except Exception as exc:
-        logger.warning("Extraction category '%s' failed: %s", label, exc)
+        logger.exception(
+            "Extraction category '%s' failed", label, exc_info=redacted_exception(exc)
+        )
         return None
 
 

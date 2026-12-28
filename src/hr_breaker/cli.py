@@ -1,6 +1,7 @@
 """CLI interface for HR-Breaker."""
 
 import asyncio
+import logging
 import threading
 import webbrowser
 from pathlib import Path
@@ -26,8 +27,12 @@ from hr_breaker.services import (
     ScrapingError,
     scrape_job_posting,
 )
+from hr_breaker.services.local_files import write_file
 from hr_breaker.services.pdf_parser import load_resume_content
 from hr_breaker.services.pdf_storage import generate_run_id
+from hr_breaker.utils.errors import redacted_exception
+
+logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # Helpers for extraction state display
@@ -202,6 +207,9 @@ def profile_add(profile_id: str, files: tuple[Path, ...], extract: bool, exclude
                         continue
                     _print_extraction_result(updated)
                 except Exception as exc:
+                    logger.exception(
+                        "Document extraction failed", exc_info=redacted_exception(exc)
+                    )
                     click.echo(f" failed: {exc}")
 
         asyncio.run(run_extract())
@@ -216,10 +224,41 @@ def profile_add(profile_id: str, files: tuple[Path, ...], extract: bool, exclude
 # ---------------------------------------------------------------------------
 
 
+def _resolve_inputs(
+    resume_path: str | Path | None, job_input: str | None, profile_id: str | None
+) -> tuple[Path | None, str]:
+    if profile_id is None and resume_path is None:
+        raise click.UsageError(
+            "Provide either RESUME_PATH or --profile <id>.\n"
+            "  Direct:  hr-breaker optimize resume.txt <job>\n"
+            "  Profile: hr-breaker optimize --profile <id> <job>"
+        )
+    # Handle: hr-breaker optimize --profile id <job>  (job ends up in resume_path slot)
+    effective_job_input = job_input
+    if profile_id is not None and job_input is None and resume_path is not None:
+        effective_job_input = str(resume_path)
+        resume_path = None
+
+    if profile_id is not None and resume_path is not None:
+        raise click.UsageError(
+            "Cannot use both RESUME_PATH and --profile at the same time."
+        )
+
+    if effective_job_input is None:
+        raise click.UsageError(
+            "JOB_INPUT is required (URL or path to job description)."
+        )
+
+    if resume_path is not None:
+        resume_path = Path(resume_path)
+        if not resume_path.exists():
+            raise click.ClickException(f"Resume file not found: {resume_path}")
+
+    return resume_path, effective_job_input
+
+
 @cli.command()
-@click.argument(
-    "resume_path", required=False, type=click.Path(path_type=Path), default=None
-)
+@click.argument("resume_path", required=False, default=None)
 @click.argument("job_input", required=False, default=None)
 @click.option(
     "--profile",
@@ -281,7 +320,7 @@ def profile_add(profile_id: str, files: tuple[Path, ...], extract: bool, exclude
     help="Comma-separated document IDs to include (profile mode only; default: all included_by_default)",
 )
 def optimize(
-    resume_path: Path | None,
+    resume_path: str | None,
     job_input: str | None,
     profile_id: str | None,
     output: Path | None,
@@ -305,31 +344,9 @@ def optimize(
 
     JOB_INPUT: URL or path to a file containing the job description.
     """
-    if profile_id is None and resume_path is None:
-        raise click.UsageError(
-            "Provide either RESUME_PATH or --profile <id>.\n"
-            "  Direct:  hr-breaker optimize resume.txt <job>\n"
-            "  Profile: hr-breaker optimize --profile <id> <job>"
-        )
-    if profile_id is not None and resume_path is not None:
-        raise click.UsageError(
-            "Cannot use both RESUME_PATH and --profile at the same time."
-        )
-
-    # Handle: hr-breaker optimize --profile id <job>  (job ends up in resume_path slot)
-    effective_job_input = job_input
-    if profile_id is not None and job_input is None and resume_path is not None:
-        effective_job_input = str(resume_path)
-        resume_path = None
-
-    if effective_job_input is None:
-        raise click.UsageError(
-            "JOB_INPUT is required (URL or path to job description)."
-        )
-
-    if resume_path is not None and not resume_path.exists():
-        raise click.ClickException(f"Resume file not found: {resume_path}")
-
+    resume_path, effective_job_input = _resolve_inputs(
+        resume_path, job_input, profile_id
+    )
     job_text = _get_job_text(effective_job_input)
 
     pdf_storage = PDFStorage()
@@ -348,15 +365,13 @@ def optimize(
         if debug and debug_dir:
             if optimized.html:
                 debug_html = debug_dir / f"iteration_{i + 1}.html"
-                debug_html.write_text(optimized.html, encoding="utf-8")
+                write_file(debug_html, optimized.html)
             elif optimized.data:
                 debug_json = debug_dir / f"iteration_{i + 1}.json"
-                debug_json.write_text(
-                    optimized.data.model_dump_json(indent=2), encoding="utf-8"
-                )
+                write_file(debug_json, optimized.data.model_dump_json(indent=2))
             if optimized.pdf_bytes:
                 debug_pdf = debug_dir / f"iteration_{i + 1}.pdf"
-                debug_pdf.write_bytes(optimized.pdf_bytes)
+                write_file(debug_pdf, optimized.pdf_bytes)
                 click.echo(f"    Debug: saved {debug_pdf}")
             else:
                 click.echo("    Debug: no PDF (render failed)")
@@ -456,7 +471,7 @@ def optimize(
 
     if not optimized.pdf_bytes:
         raise click.ClickException("No PDF generated (render failed)")
-    output.write_bytes(optimized.pdf_bytes)
+    write_file(output, optimized.pdf_bytes)
 
     pdf_record = GeneratedPDF(
         path=output,
@@ -578,6 +593,9 @@ def backfill(profile_id: str | None, force: bool):
                     else:
                         failed += 1
                 except Exception as exc:
+                    logger.exception(
+                        "Document extraction failed", exc_info=redacted_exception(exc)
+                    )
                     failed += 1
                     click.echo(f" failed: {exc}")
 
@@ -626,7 +644,13 @@ def serve(port: int, open: bool):
     if open:
         threading.Timer(1.5, webbrowser.open, args=[url]).start()
 
-    uvicorn.run("hr_breaker.server:app", host="0.0.0.0", port=port, log_level="warning")
+    uvicorn.run(
+        "hr_breaker.server:app",
+        host="127.0.0.1",
+        port=port,
+        log_level="warning",
+        proxy_headers=False,
+    )
 
 
 # ---------------------------------------------------------------------------

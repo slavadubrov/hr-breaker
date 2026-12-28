@@ -27,7 +27,76 @@ def _clean_server_state():
 @pytest.fixture
 def client():
     transport = ASGITransport(app=app)
-    return AsyncClient(transport=transport, base_url="http://test")
+    return AsyncClient(transport=transport, base_url="http://localhost")
+
+
+@pytest.mark.asyncio
+async def test_only_local_clients_can_delete_resumes(client):
+    remote = ASGITransport(app=app, client=("192.0.2.1", 1234))
+    url = "/api/resume/cached/abc"
+    with patch.object(ResumeCache, "delete") as delete:
+        async with AsyncClient(transport=remote, base_url="http://localhost") as other:
+            assert (await other.delete(url)).status_code == 403
+        assert (
+            await client.delete(url, headers={"Origin": "https://example.test"})
+        ).status_code == 403
+        assert (
+            await client.delete(url, headers={"Sec-Fetch-Site": "cross-site"})
+        ).status_code == 403
+        assert (
+            await client.delete(url, headers={"Host": "example.test"})
+        ).status_code == 403
+        delete.assert_not_called()
+        assert (
+            await client.delete(url, headers={"Origin": "http://localhost"})
+        ).status_code == 200
+        delete.assert_called_once_with("abc")
+
+
+@pytest.mark.asyncio
+async def test_provider_value_error_does_not_disclose_payload(client):
+    with patch(
+        "hr_breaker.server.extract_name", side_effect=ValueError("PRIVATE_PAYLOAD")
+    ):
+        response = await client.post("/api/resume/paste", json={"content": "Resume"})
+    assert response.status_code == 400
+    assert "PRIVATE_PAYLOAD" not in response.text
+
+
+@pytest.mark.asyncio
+async def test_provider_failure_does_not_disclose_payload(client, caplog):
+    with patch(
+        "hr_breaker.server.extract_name", side_effect=RuntimeError("PRIVATE_PAYLOAD")
+    ):
+        response = await client.post("/api/resume/paste", json={"content": "Resume"})
+    assert response.status_code == 500
+    assert "PRIVATE_PAYLOAD" not in response.text
+    assert "PRIVATE_PAYLOAD" not in caplog.text
+    assert "RuntimeError" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_extensionless_pdf_uses_multipart_content_type(client):
+    import fitz
+
+    with fitz.open() as pdf:
+        page = pdf.new_page()
+        page.insert_text((50, 50), "Candidate Name")
+        data = pdf.tobytes()
+    with (
+        patch(
+            "hr_breaker.server.extract_name", return_value=("First", "Last", "en")
+        ) as extract,
+        patch.object(ResumeCache, "put"),
+    ):
+        response = await client.post(
+            "/api/resume/upload",
+            files={
+                "file": ("resume", data, "application/pdf; name=resume"),
+            },
+        )
+    assert response.status_code == 200
+    assert "Candidate Name" in extract.call_args.args[0]
 
 
 @pytest.mark.asyncio
@@ -425,6 +494,7 @@ async def test_profile_document_upload_rejects_malformed_override_json(
 
         assert resp.status_code == 400
         assert "Invalid providers_json" in resp.json()["error"]
+        assert store.list_documents(profile.id) == []
     finally:
         config_module.clear_settings_cache()
 

@@ -6,8 +6,26 @@ from pathlib import Path
 
 from hr_breaker.config import get_settings
 from hr_breaker.models import ResumeSource
+from hr_breaker.services.local_files import read_text, reject_link, write_file
 
 logger = logging.getLogger(__name__)
+
+
+def _cache_path(directory: Path, checksum: str) -> Path:
+    if not checksum or Path(checksum).name != checksum or "\\" in checksum:
+        raise ValueError("Invalid cache key")
+    path = directory / f"{checksum}.json"
+    if not path.resolve().is_relative_to(directory.resolve()):
+        raise ValueError("Invalid cache key")
+    return path
+
+
+def _existing(directory: Path, checksum: str) -> Path | None:
+    try:
+        path = reject_link(_cache_path(directory, checksum))
+    except ValueError:
+        return None
+    return path if path.is_file() else None
 
 
 class ResumeCache:
@@ -17,45 +35,47 @@ class ResumeCache:
         self.cache_dir = get_settings().cache_dir
         self.cache_dir.mkdir(parents=True, exist_ok=True)
 
-    def _path(self, checksum: str) -> Path:
-        return self.cache_dir / f"{checksum}.json"
-
     def get(self, checksum: str) -> ResumeSource | None:
-        path = self._path(checksum)
-        if path.exists():
+        path = _existing(self.cache_dir, checksum)
+        if path is not None:
             try:
-                data = json.loads(path.read_text(encoding="utf-8"))
+                data = json.loads(read_text(path))
                 return ResumeSource(**data)
-            except (json.JSONDecodeError, KeyError, TypeError, ValueError):
+            except (OSError, KeyError, TypeError, ValueError):
                 return None
         return None
 
     def put(self, resume: ResumeSource) -> None:
-        path = self._path(resume.checksum)
-        path.write_text(resume.model_dump_json(), encoding="utf-8")
-        path.touch()
+        path = _cache_path(self.cache_dir, resume.checksum)
+        write_file(path, resume.model_dump_json())
 
     def touch(self, checksum: str) -> None:
-        path = self._path(checksum)
-        if path.exists():
+        path = _existing(self.cache_dir, checksum)
+        if path is not None:
             path.touch()
 
     def delete(self, checksum: str) -> None:
-        path = self._path(checksum)
-        if path.exists():
+        path = _existing(self.cache_dir, checksum)
+        if path is not None:
             path.unlink()
 
     def exists(self, checksum: str) -> bool:
-        return self._path(checksum).exists()
+        return _existing(self.cache_dir, checksum) is not None
 
     def list_all(self) -> list[ResumeSource]:
         resumes = []
         paths = sorted(
-            self.cache_dir.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True
+            (
+                p
+                for p in self.cache_dir.glob("*.json")
+                if not p.is_symlink() and p.is_file()
+            ),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
         )
         for path in paths:
             try:
-                data = json.loads(path.read_text(encoding="utf-8"))
+                data = json.loads(read_text(path))
                 resumes.append(ResumeSource(**data))
             except (OSError, ValueError, TypeError) as exc:
                 logger.warning(
@@ -68,56 +88,58 @@ class JobCache:
     """File-based cache for job posting texts."""
 
     def __init__(self):
-        self.cache_dir = get_settings().cache_dir / "jobs"
+        self.cache_dir = reject_link(get_settings().cache_dir / "jobs")
         self.cache_dir.mkdir(parents=True, exist_ok=True)
 
     @staticmethod
     def checksum(text: str) -> str:
         return hashlib.sha256(text.encode()).hexdigest()
 
-    def _path(self, checksum: str) -> Path:
-        return self.cache_dir / f"{checksum}.json"
-
     def get(self, checksum: str) -> dict | None:
-        path = self._path(checksum)
-        if path.exists():
+        path = _existing(self.cache_dir, checksum)
+        if path is not None:
             try:
-                return json.loads(path.read_text(encoding="utf-8"))
-            except (json.JSONDecodeError, KeyError):
+                return json.loads(read_text(path))
+            except (OSError, ValueError, KeyError):
                 return None
         return None
 
     def put(self, text: str, source: str | None = None) -> str:
         cs = self.checksum(text)
-        path = self._path(cs)
+        path = _cache_path(self.cache_dir, cs)
         data = {
             "checksum": cs,
             "text": text,
             "source": source,
             "timestamp": datetime.now().isoformat(),
         }
-        path.write_text(json.dumps(data), encoding="utf-8")
-        path.touch()
+        write_file(path, json.dumps(data))
         return cs
 
     def delete(self, checksum: str) -> None:
-        path = self._path(checksum)
-        if path.exists():
+        path = _existing(self.cache_dir, checksum)
+        if path is not None:
             path.unlink()
 
     def touch(self, checksum: str) -> None:
-        path = self._path(checksum)
-        if path.exists():
+        path = _existing(self.cache_dir, checksum)
+        if path is not None:
             path.touch()
 
     def list_all(self) -> list[dict]:
         jobs = []
         paths = sorted(
-            self.cache_dir.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True
+            (
+                p
+                for p in self.cache_dir.glob("*.json")
+                if not p.is_symlink() and p.is_file()
+            ),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
         )
         for path in paths:
             try:
-                data = json.loads(path.read_text(encoding="utf-8"))
+                data = json.loads(read_text(path))
                 jobs.append(data)
             except (OSError, ValueError, TypeError) as exc:
                 logger.warning(

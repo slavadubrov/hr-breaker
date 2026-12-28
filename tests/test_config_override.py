@@ -2,6 +2,8 @@ import os
 import threading
 import time
 
+import pytest
+
 import hr_breaker.config as config_module
 
 
@@ -11,6 +13,20 @@ class TestSettingsOverride:
 
     def teardown_method(self):
         config_module.get_settings.cache_clear()
+
+    def test_bad_field_restores_earlier_override(self, monkeypatch):
+        monkeypatch.setenv("FLASH_MODEL", "original")
+        with (
+            pytest.raises(ValueError),
+            config_module.settings_override(
+                {
+                    "flash_model": "changed",
+                    "pro_model": "invalid\x00name",
+                }
+            ),
+        ):
+            pytest.fail("An invalid environment value must not be used")
+        assert os.environ["FLASH_MODEL"] == "original"
 
     def test_override_restores_original(self):
         original = config_module.get_settings().pro_model

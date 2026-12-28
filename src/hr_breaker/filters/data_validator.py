@@ -6,6 +6,7 @@ from hr_breaker.filters.base import BaseFilter
 from hr_breaker.filters.registry import FilterRegistry
 from hr_breaker.models import FilterResult, JobPosting, OptimizedResume, ResumeSource
 from hr_breaker.models.language import Language
+from hr_breaker.models.resume_data import ResumeData
 
 
 def validate_html(html: str) -> tuple[bool, list[str]]:
@@ -27,6 +28,27 @@ def validate_html(html: str) -> tuple[bool, list[str]]:
         issues.append("Script tags are not allowed")
 
     return len(issues) == 0, issues
+
+
+def _entry_issues(data: ResumeData) -> list[str]:
+    issues = []
+    # Experience entries should have required fields
+    for i, exp in enumerate(data.experience):
+        if not exp.company:
+            issues.append(f"Experience #{i + 1}: missing company")
+        if not exp.title:
+            issues.append(f"Experience #{i + 1}: missing title")
+        if not exp.start_date:
+            issues.append(f"Experience #{i + 1}: missing start_date")
+
+    # Education entries should have required fields
+    for i, edu in enumerate(data.education):
+        if not edu.institution:
+            issues.append(f"Education #{i + 1}: missing institution")
+        if not edu.degree:
+            issues.append(f"Education #{i + 1}: missing degree")
+
+    return issues
 
 
 def validate_resume_data(optimized: OptimizedResume) -> tuple[bool, list[str]]:
@@ -59,22 +81,7 @@ def validate_resume_data(optimized: OptimizedResume) -> tuple[bool, list[str]]:
     if not has_content:
         issues.append("Resume has no content sections")
 
-    # Experience entries should have required fields
-    for i, exp in enumerate(data.experience):
-        if not exp.company:
-            issues.append(f"Experience #{i + 1}: missing company")
-        if not exp.title:
-            issues.append(f"Experience #{i + 1}: missing title")
-        if not exp.start_date:
-            issues.append(f"Experience #{i + 1}: missing start_date")
-
-    # Education entries should have required fields
-    for i, edu in enumerate(data.education):
-        if not edu.institution:
-            issues.append(f"Education #{i + 1}: missing institution")
-        if not edu.degree:
-            issues.append(f"Education #{i + 1}: missing degree")
-
+    issues.extend(_entry_issues(data))
     return len(issues) == 0, issues
 
 

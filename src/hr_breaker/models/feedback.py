@@ -34,15 +34,15 @@ class ValidationResult(BaseModel):
         for r in self.results:
             if r.skipped or r.passed:
                 continue
-                lines.append(
-                    f"[{r.filter_name}] Score: {r.score:.2f} (threshold: {r.threshold:.2f})"
-                )
-                for issue in r.issues:
-                    lines.append(f"  - Issue: {issue}")
-                for suggestion in r.suggestions:
-                    lines.append(f"  - Suggestion: {suggestion}")
-                if r.feedback:
-                    lines.append(f"  - Feedback: {r.feedback}")
+            lines.append(
+                f"[{r.filter_name}] Score: {r.score:.2f} (threshold: {r.threshold:.2f})"
+            )
+            for issue in r.issues:
+                lines.append(f"  - Issue: {issue}")
+            for suggestion in r.suggestions:
+                lines.append(f"  - Suggestion: {suggestion}")
+            if r.feedback:
+                lines.append(f"  - Feedback: {r.feedback}")
         return "\n".join(lines)
 
 

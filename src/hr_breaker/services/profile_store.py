@@ -1,14 +1,13 @@
 import logging
-import os
 import shutil
 import threading
 from datetime import datetime
 from pathlib import Path
 from typing import Any, ClassVar
-from uuid import uuid4
 
 from hr_breaker.config import get_settings
 from hr_breaker.models.profile import DocumentKind, Profile, ProfileDocument
+from hr_breaker.services.local_files import read_text, reject_link, write_file
 from hr_breaker.services.pdf_parser import load_resume_content_from_upload
 from hr_breaker.services.pdf_storage import sanitize_filename
 
@@ -28,10 +27,10 @@ class ProfileStore:
     def list_profiles(self) -> list[Profile]:
         profiles: list[Profile] = []
         for path in sorted(self.root_dir.glob("*/profile.json")):
+            if path.parent.is_symlink():
+                continue
             try:
-                profiles.append(
-                    Profile.model_validate_json(path.read_text(encoding="utf-8"))
-                )
+                profiles.append(Profile.model_validate_json(read_text(path)))
             except (OSError, ValueError) as exc:
                 logger.warning("Skipping corrupt profile file %s: %s", path, exc)
                 continue
@@ -45,7 +44,7 @@ class ProfileStore:
         if not path.exists():
             return None
         try:
-            return Profile.model_validate_json(path.read_text(encoding="utf-8"))
+            return Profile.model_validate_json(read_text(path))
         except (OSError, ValueError):
             return None
 
@@ -125,11 +124,7 @@ class ProfileStore:
             return []
         for path in sorted(document_dir.glob("*.json")):
             try:
-                documents.append(
-                    ProfileDocument.model_validate_json(
-                        path.read_text(encoding="utf-8")
-                    )
-                )
+                documents.append(ProfileDocument.model_validate_json(read_text(path)))
             except (OSError, ValueError) as exc:
                 logger.warning("Skipping corrupt document file %s: %s", path, exc)
                 continue
@@ -143,7 +138,7 @@ class ProfileStore:
         if not path.exists():
             return None
         try:
-            return ProfileDocument.model_validate_json(path.read_text(encoding="utf-8"))
+            return ProfileDocument.model_validate_json(read_text(path))
         except (OSError, ValueError):
             return None
 
@@ -309,8 +304,9 @@ class ProfileStore:
             if path.exists():
                 path.unlink()
             asset_prefix = f"{document_id}_"
-            for asset_path in self._assets_dir(profile_id).glob(f"{asset_prefix}*"):
-                asset_path.unlink(missing_ok=True)
+            for asset_path in self._assets_dir(profile_id).iterdir():
+                if asset_path.name.startswith(asset_prefix):
+                    asset_path.unlink(missing_ok=True)
         profile = self.get_profile(profile_id)
         if profile is not None:
             self.save_profile(profile)
@@ -344,16 +340,10 @@ class ProfileStore:
         *,
         require_existing: bool = False,
     ) -> bool:
-        tmp_path = path.with_name(f".{path.name}.{uuid4().hex}.tmp")
-        lock = self._path_lock(path)
-        try:
-            with lock:
-                if require_existing and not path.exists():
-                    return False
-                tmp_path.write_text(payload, encoding="utf-8")
-                os.replace(tmp_path, path)
-        finally:
-            tmp_path.unlink(missing_ok=True)
+        with self._path_lock(path):
+            if require_existing and not path.exists():
+                return False
+            write_file(path, payload)
         return True
 
     def _find_duplicate_document(
@@ -377,7 +367,7 @@ class ProfileStore:
         if filename is None or data is None:
             return None
         path = self._asset_path(profile_id, document_id, filename)
-        path.write_bytes(data)
+        write_file(path, data)
         return str(path.relative_to(self._profile_dir(profile_id)))
 
     def _unique_profile_id(self, display_name: str) -> str:
@@ -405,8 +395,8 @@ class ProfileStore:
 
     def _profile_dir(self, profile_id: str) -> Path:
         safe_profile_id = self._validate_identifier(profile_id, label="profile_id")
-        path = (self.root_dir / safe_profile_id).resolve()
-        if not path.is_relative_to(self.root_dir):
+        path = reject_link(self.root_dir / safe_profile_id).resolve()
+        if path.parent != self.root_dir or not path.is_relative_to(self.root_dir):
             raise ValueError(f"Invalid profile_id: {profile_id}")
         return path
 
@@ -414,10 +404,10 @@ class ProfileStore:
         return self._profile_dir(profile_id) / "profile.json"
 
     def _documents_dir(self, profile_id: str) -> Path:
-        return self._profile_dir(profile_id) / "documents"
+        return reject_link(self._profile_dir(profile_id) / "documents")
 
     def _assets_dir(self, profile_id: str) -> Path:
-        return self._profile_dir(profile_id) / "assets"
+        return reject_link(self._profile_dir(profile_id) / "assets")
 
     def _document_path(self, profile_id: str, document_id: str) -> Path:
         safe_document_id = self._validate_identifier(document_id, label="document_id")

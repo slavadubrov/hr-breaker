@@ -287,42 +287,21 @@ def settings_override(overrides: dict | None):
     with _SETTINGS_OVERRIDE_LOCK:
         saved: dict[str, str | None] = {}
 
-        # Apply field overrides
-        for field, value in overrides.items():
-            if field == "api_keys":
-                continue
-            if value is None:
-                continue
-            env_var = _FIELD_ENV_MAP.get(field)
-            if env_var is None:
-                continue
-            saved[env_var] = os.environ.get(env_var)
-            os.environ[env_var] = str(value)
-
-        # Apply API key overrides
-        api_keys = overrides.get("api_keys")
-        if api_keys:
-            for provider, key_value in api_keys.items():
-                if key_value is None:
-                    continue
-                env_var = _API_KEY_ENV_MAP.get(provider)
-                if env_var is None:
-                    continue
-                saved[env_var] = os.environ.get(env_var)
-                try:
-                    os.environ[env_var] = sanitize_api_key(str(key_value), provider)
-                except ValueError:
-                    # Restore any env vars already applied so the failed
-                    # override does not partially leak.
-                    for restore_var, original in saved.items():
-                        if original is None:
-                            os.environ.pop(restore_var, None)
-                        else:
-                            os.environ[restore_var] = original
-                    raise
-
-        get_settings.cache_clear()
+        updates = {
+            _FIELD_ENV_MAP[field]: str(value)
+            for field, value in overrides.items()
+            if value is not None and field in _FIELD_ENV_MAP
+        }
+        for provider, value in (overrides.get("api_keys") or {}).items():
+            if value is not None and provider in _API_KEY_ENV_MAP:
+                updates[_API_KEY_ENV_MAP[provider]] = sanitize_api_key(
+                    str(value), provider
+                )
         try:
+            for env_var, value in updates.items():
+                saved[env_var] = os.environ.get(env_var)
+                os.environ[env_var] = value
+            get_settings.cache_clear()
             yield
         finally:
             for env_var, original in saved.items():
