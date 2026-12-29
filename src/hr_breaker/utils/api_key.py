@@ -8,8 +8,6 @@ opaque provider exception. Sanitize at ingress so the bad byte surfaces
 with an actionable error instead of a wrapped 500.
 """
 
-from hr_breaker.utils.errors import InputError
-
 _STRIPPABLE_INVISIBLES: frozenset[str] = frozenset(
     {
         "\u00a0",  # NBSP
@@ -40,9 +38,7 @@ def sanitize_api_key(value: str, provider: str) -> str:
       4. Reject any remaining non-ASCII char (name offending codepoint in the error).
     """
     cleaned = value.strip()
-    while cleaned and (
-        cleaned[0] in _STRIPPABLE_INVISIBLES or cleaned[-1] in _STRIPPABLE_INVISIBLES
-    ):
+    while cleaned and (cleaned[0] in _STRIPPABLE_INVISIBLES or cleaned[-1] in _STRIPPABLE_INVISIBLES):
         if cleaned[0] in _STRIPPABLE_INVISIBLES:
             cleaned = cleaned[1:]
             continue
@@ -50,12 +46,12 @@ def sanitize_api_key(value: str, provider: str) -> str:
             cleaned = cleaned[:-1]
 
     if not cleaned:
-        raise InputError(f"API key for {provider} is empty after stripping whitespace")
+        raise ValueError(f"API key for {provider} is empty after stripping whitespace")
 
     if not cleaned.isascii():
         for i, ch in enumerate(cleaned):
             if ord(ch) > 127:
-                raise InputError(
+                raise ValueError(
                     f"API key for {provider} contains non-ASCII character "
                     f"{hex(ord(ch))!r} at position {i}; check for smart quotes "
                     f"or hidden characters from copy-paste"

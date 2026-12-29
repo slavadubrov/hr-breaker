@@ -8,9 +8,13 @@ from hr_breaker.config import get_settings
 class ScrapingError(Exception):
     """Raised when job scraping fails."""
 
+    pass
+
 
 class CloudflareBlockedError(ScrapingError):
     """Raised when blocked by Cloudflare or similar bot protection."""
+
+    pass
 
 
 class BaseScraper(ABC):
@@ -21,6 +25,7 @@ class BaseScraper(ABC):
     @abstractmethod
     def scrape(self, url: str) -> str:
         """Return job text or raise ScrapingError."""
+        pass
 
     def is_cloudflare_blocked(self, html: str) -> bool:
         """Check if response is a Cloudflare challenge page."""

@@ -1,8 +1,7 @@
 """Tests for combined reviewer agent and LLMChecker filter."""
 
-from unittest.mock import MagicMock, patch
-
 import pytest
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from hr_breaker.agents.combined_reviewer import (
     SCORE_WEIGHTS,
@@ -10,7 +9,7 @@ from hr_breaker.agents.combined_reviewer import (
     compute_ats_score,
     pdf_to_image,
 )
-from hr_breaker.filters import FilterRegistry, LLMChecker
+from hr_breaker.filters import LLMChecker, FilterRegistry
 from hr_breaker.models import JobPosting, OptimizedResume, ResumeSource
 
 
@@ -135,9 +134,7 @@ class TestLLMChecker:
             mock_review.return_value = (mock_result, b"pdf", 1, [])
 
             checker = LLMChecker()
-            result = await checker.evaluate(
-                optimized_resume, job_posting, source_resume
-            )
+            result = await checker.evaluate(optimized_resume, job_posting, source_resume)
 
             assert result.passed
             assert result.score > 0.7
@@ -162,9 +159,7 @@ class TestLLMChecker:
             mock_review.return_value = (mock_result, b"pdf", 1, [])
 
             checker = LLMChecker()
-            result = await checker.evaluate(
-                optimized_resume, job_posting, source_resume
-            )
+            result = await checker.evaluate(optimized_resume, job_posting, source_resume)
 
             assert not result.passed
             assert result.score == 0.0
@@ -190,9 +185,7 @@ class TestLLMChecker:
             mock_review.return_value = (mock_result, b"pdf", 1, [])
 
             checker = LLMChecker()
-            result = await checker.evaluate(
-                optimized_resume, job_posting, source_resume
-            )
+            result = await checker.evaluate(optimized_resume, job_posting, source_resume)
 
             assert not result.passed
             assert result.score < 0.7
@@ -217,9 +210,7 @@ class TestLLMChecker:
             mock_review.return_value = (mock_result, b"pdf", 1, [])
 
             checker = LLMChecker()
-            result = await checker.evaluate(
-                optimized_resume, job_posting, source_resume
-            )
+            result = await checker.evaluate(optimized_resume, job_posting, source_resume)
 
             assert not result.passed
             assert result.score > 0.7  # High score but still fails
@@ -242,17 +233,10 @@ class TestLLMChecker:
         )
 
         with patch("hr_breaker.filters.llm_checker.combined_review") as mock_review:
-            mock_review.return_value = (
-                mock_result,
-                b"pdf",
-                1,
-                ["Content overflow warning"],
-            )
+            mock_review.return_value = (mock_result, b"pdf", 1, ["Content overflow warning"])
 
             checker = LLMChecker()
-            result = await checker.evaluate(
-                optimized_resume, job_posting, source_resume
-            )
+            result = await checker.evaluate(optimized_resume, job_posting, source_resume)
 
             assert any("Content overflow" in issue for issue in result.issues)
 
@@ -269,8 +253,6 @@ class TestPdfToImage:
         mock_doc.__len__ = MagicMock(return_value=1)
         mock_doc.__getitem__ = MagicMock(return_value=mock_page)
 
-        with patch(
-            "hr_breaker.agents.combined_reviewer.fitz.open", return_value=mock_doc
-        ):
+        with patch("hr_breaker.agents.combined_reviewer.fitz.open", return_value=mock_doc):
             pdf_to_image(b"fake pdf bytes")
             mock_doc.close.assert_called_once()

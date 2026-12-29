@@ -3,7 +3,7 @@
 import re
 from dataclasses import dataclass
 
-from hr_breaker.config import get_settings
+from hr_breaker.config import get_settings, logger
 
 __all__ = [
     "LengthEstimate",

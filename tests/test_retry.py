@@ -67,7 +67,9 @@ async def test_run_with_retry_retries_on_429_then_succeeds():
 
 
 async def test_run_with_retry_exhausts_attempts():
-    func = AsyncMock(side_effect=ModelHTTPError(status_code=429, model_name="test"))
+    func = AsyncMock(
+        side_effect=ModelHTTPError(status_code=429, model_name="test")
+    )
     with pytest.raises(ModelHTTPError):
         await run_with_retry(func, "arg1", _max_attempts=2, _max_wait=0.01)
 

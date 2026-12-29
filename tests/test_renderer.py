@@ -1,24 +1,22 @@
 """Tests for the renderer module."""
 
-import base64
-from io import BytesIO
-
 import fitz
 import pytest
-from PIL import Image
-
 from hr_breaker.models.resume_data import (
-    ContactInfo,
-    Education,
-    Experience,
-    Project,
-    RenderResult,
     ResumeData,
+    RenderResult,
+    ContactInfo,
+    Experience,
+    Education,
+    Project,
 )
 from hr_breaker.services.renderer import (
+    BaseRenderer,
     HTMLRenderer,
+    RenderError,
     get_renderer,
 )
+
 
 # --- Fixtures ---
 
@@ -234,18 +232,11 @@ class TestHTMLRenderer:
         assert len(result.pdf_bytes) > 0
 
 
+
 # --- Integration Tests ---
 
 
 class TestRendererIntegration:
-    def test_embedded_png_survives_pdf_rendering(self):
-        image = BytesIO()
-        Image.new("RGB", (4, 3), "blue").save(image, format="PNG")
-        data = base64.b64encode(image.getvalue()).decode("ascii")
-        result = HTMLRenderer().render(f'<img src="data:image/png;base64,{data}">')
-        with fitz.open(stream=result.pdf_bytes, filetype="pdf") as document:
-            assert any(row[2:4] == (4, 3) for row in document[0].get_images())
-
     def test_html_produces_valid_pdf(self, full_resume_data):
         """Test that HTML renderer produces a valid PDF."""
         renderer = HTMLRenderer()

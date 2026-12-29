@@ -1,4 +1,4 @@
-from typing import ClassVar
+from typing import Type
 
 from hr_breaker.filters.base import BaseFilter
 
@@ -6,20 +6,20 @@ from hr_breaker.filters.base import BaseFilter
 class FilterRegistry:
     """Registry for filter plugins."""
 
-    _filters: ClassVar[dict[str, type[BaseFilter]]] = {}
+    _filters: dict[str, Type[BaseFilter]] = {}
 
     @classmethod
-    def register(cls, filter_class: type[BaseFilter]) -> type[BaseFilter]:
+    def register(cls, filter_class: Type[BaseFilter]) -> Type[BaseFilter]:
         """Decorator to register a filter class."""
         cls._filters[filter_class.name] = filter_class
         return filter_class
 
     @classmethod
-    def get(cls, name: str) -> type[BaseFilter] | None:
+    def get(cls, name: str) -> Type[BaseFilter] | None:
         return cls._filters.get(name)
 
     @classmethod
-    def all(cls) -> list[type[BaseFilter]]:
+    def all(cls) -> list[Type[BaseFilter]]:
         return list(cls._filters.values())
 
     @classmethod

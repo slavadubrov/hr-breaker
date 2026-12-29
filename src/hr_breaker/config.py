@@ -6,11 +6,12 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-import litellm
 from dotenv import load_dotenv
 from pydantic import AliasChoices, Field
 from pydantic_ai_litellm import LiteLLMModel
 from pydantic_settings import BaseSettings
+
+import litellm
 
 from hr_breaker import litellm_patch
 from hr_breaker.utils.api_key import sanitize_api_key
@@ -155,7 +156,7 @@ class Settings(BaseSettings):
     retry_max_attempts: int = 5
     retry_max_wait: float = 60.0
 
-    def model_post_init(self, context: Any, /) -> None:
+    def model_post_init(self, __context: Any) -> None:
         if self.gemini_api_key and "GEMINI_API_KEY" not in os.environ:
             os.environ["GEMINI_API_KEY"] = self.gemini_api_key
         if self.moonshot_api_key and "MOONSHOT_API_KEY" not in os.environ:
@@ -166,10 +167,7 @@ class Settings(BaseSettings):
             os.environ["PRO_OPENAI_API_BASE"] = self.pro_openai_api_base
         if self.flash_openai_api_base and "FLASH_OPENAI_API_BASE" not in os.environ:
             os.environ["FLASH_OPENAI_API_BASE"] = self.flash_openai_api_base
-        if (
-            self.embedding_openai_api_base
-            and "EMBEDDING_OPENAI_API_BASE" not in os.environ
-        ):
+        if self.embedding_openai_api_base and "EMBEDDING_OPENAI_API_BASE" not in os.environ:
             os.environ["EMBEDDING_OPENAI_API_BASE"] = self.embedding_openai_api_base
 
 
@@ -200,9 +198,7 @@ def required_api_key_env_for_model(model_name: str) -> str | None:
 def has_api_key_for_model(model_name: str) -> bool:
     env_var = required_api_key_env_for_model(model_name)
     if env_var == "GEMINI_API_KEY":
-        return bool(
-            os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
-        )
+        return bool(os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY"))
     if env_var is not None:
         return bool(os.environ.get(env_var))
     return bool(
@@ -228,9 +224,7 @@ def _litellm_api_base_for_model(scope: str, model_name: str) -> str | None:
 
 
 def _litellm_model(scope: str, model_name: str) -> LiteLLMModel:
-    return LiteLLMModel(
-        model_name=model_name, api_base=_litellm_api_base_for_model(scope, model_name)
-    )
+    return LiteLLMModel(model_name=model_name, api_base=_litellm_api_base_for_model(scope, model_name))
 
 
 def get_pro_model() -> LiteLLMModel:
@@ -287,21 +281,42 @@ def settings_override(overrides: dict | None):
     with _SETTINGS_OVERRIDE_LOCK:
         saved: dict[str, str | None] = {}
 
-        updates = {
-            _FIELD_ENV_MAP[field]: str(value)
-            for field, value in overrides.items()
-            if value is not None and field in _FIELD_ENV_MAP
-        }
-        for provider, value in (overrides.get("api_keys") or {}).items():
-            if value is not None and provider in _API_KEY_ENV_MAP:
-                updates[_API_KEY_ENV_MAP[provider]] = sanitize_api_key(
-                    str(value), provider
-                )
-        try:
-            for env_var, value in updates.items():
+        # Apply field overrides
+        for field, value in overrides.items():
+            if field == "api_keys":
+                continue
+            if value is None:
+                continue
+            env_var = _FIELD_ENV_MAP.get(field)
+            if env_var is None:
+                continue
+            saved[env_var] = os.environ.get(env_var)
+            os.environ[env_var] = str(value)
+
+        # Apply API key overrides
+        api_keys = overrides.get("api_keys")
+        if api_keys:
+            for provider, key_value in api_keys.items():
+                if key_value is None:
+                    continue
+                env_var = _API_KEY_ENV_MAP.get(provider)
+                if env_var is None:
+                    continue
                 saved[env_var] = os.environ.get(env_var)
-                os.environ[env_var] = value
-            get_settings.cache_clear()
+                try:
+                    os.environ[env_var] = sanitize_api_key(str(key_value), provider)
+                except ValueError:
+                    # Restore any env vars already applied so the failed
+                    # override does not partially leak.
+                    for restore_var, original in saved.items():
+                        if original is None:
+                            os.environ.pop(restore_var, None)
+                        else:
+                            os.environ[restore_var] = original
+                    raise
+
+        get_settings.cache_clear()
+        try:
             yield
         finally:
             for env_var, original in saved.items():

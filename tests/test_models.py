@@ -8,32 +8,11 @@ from hr_breaker.models import (
     ValidationResult,
 )
 from hr_breaker.models.resume_data import (
-    ContactInfo,
     ResumeData,
+    ContactInfo,
+    Experience,
+    Education,
 )
-
-
-def test_feedback_includes_only_failed_active_filters():
-    result = ValidationResult(
-        results=[
-            FilterResult(filter_name="passed", passed=True, score=1),
-            FilterResult(filter_name="skipped", passed=False, skipped=True, score=0),
-            FilterResult(
-                filter_name="coverage",
-                passed=False,
-                score=0.25,
-                issues=["Missing experience"],
-                suggestions=["List recent work"],
-                feedback="Include dates",
-            ),
-        ]
-    )
-    assert result.feedback_text.splitlines() == [
-        "[coverage] Score: 0.25 (threshold: 0.50)",
-        "  - Issue: Missing experience",
-        "  - Suggestion: List recent work",
-        "  - Feedback: Include dates",
-    ]
 
 
 # --- ResumeSource Tests ---

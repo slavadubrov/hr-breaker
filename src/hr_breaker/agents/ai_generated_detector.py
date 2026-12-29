@@ -87,9 +87,7 @@ def get_ai_generated_agent() -> Agent:
     return agent
 
 
-async def detect_ai_generated(
-    optimized: OptimizedResume, language: Language | None = None
-) -> FilterResult:
+async def detect_ai_generated(optimized: OptimizedResume, language: Language | None = None) -> FilterResult:
     """Detect AI-generated content in optimized resume."""
     # Use pdf_text (extracted from rendered PDF) for analysis
     if optimized.pdf_text:

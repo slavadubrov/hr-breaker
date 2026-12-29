@@ -1,19 +1,8 @@
 # HR-Breaker
 
-![Review a tailored resume for a job. Input, draft and review, export.](docs/workflow.svg)
-
-With [uv](https://docs.astral.sh/uv/) and Make, run these commands from the repository root. Python 3.14 is the default. The PDF tests require Pango and its shared libraries on the library search path.
-
-The temporary Pillow pin uses the upstream fix for GHSA-rr9w-vmjp-9cg9. Install Git, a C compiler and the libjpeg and zlib development headers before running setup. Switch back to PyPI after a release includes the fix.
-
-```sh
-make setup
-make test
-```
-
 Resume optimization tool that transforms any resume into a job-specific, ATS-friendly PDF.
 
-![Python 3.12–3.14](https://img.shields.io/badge/python-3.12--3.14-blue.svg)
+![Python 3.10–3.13](https://img.shields.io/badge/python-3.10--3.13-blue.svg)
 
 ## Features
 
@@ -58,7 +47,7 @@ uv run hr-breaker serve
 
 ### Web UI
 
-Launch with `uv run hr-breaker serve` (default: http://localhost:8899). The web UI accepts local requests from the same origin. Keep it on your own machine. Anyone with local access can use the API.
+Launch with `uv run hr-breaker serve` (default: http://localhost:8899)
 
 1. Drop a file or paste text to create a resume profile (or click an existing one)
 2. Enter job URL or paste description

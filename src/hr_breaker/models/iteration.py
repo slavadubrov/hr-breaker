@@ -21,9 +21,7 @@ class IterationContext(BaseModel):
             if r.skipped:
                 continue
             status = "PASSED" if r.passed else "FAILED"
-            lines.append(
-                f"[{r.filter_name}] Score: {r.score:.2f}/{r.threshold:.2f} ({status})"
-            )
+            lines.append(f"[{r.filter_name}] Score: {r.score:.2f}/{r.threshold:.2f} ({status})")
             if r.issues:
                 for issue in r.issues:
                     lines.append(f"  Issue: {issue}")

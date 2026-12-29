@@ -17,10 +17,7 @@ def test_setup_logging_uses_millisecond_precision(monkeypatch):
         assert root.handlers, "Expected setup_logging() to install a handler"
         formatter = root.handlers[0].formatter
         assert formatter is not None
-        assert (
-            formatter._fmt
-            == "%(asctime)s.%(msecs)03d [%(levelname)s] %(name)s - %(message)s"
-        )
+        assert formatter._fmt == "%(asctime)s.%(msecs)03d [%(levelname)s] %(name)s - %(message)s"
         assert formatter.datefmt == "%H:%M:%S"
     finally:
         for handler in list(root.handlers):

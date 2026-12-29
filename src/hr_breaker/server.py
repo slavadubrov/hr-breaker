@@ -1,7 +1,6 @@
 """FastAPI server for HR-Breaker web UI."""
 
 import asyncio
-import copy
 import json
 import logging
 import os
@@ -10,50 +9,36 @@ import subprocess
 import uuid
 from collections.abc import AsyncGenerator
 from pathlib import Path
-from typing import Annotated
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import (
-    FileResponse,
-    HTMLResponse,
-    JSONResponse,
-    StreamingResponse,
-)
+from fastapi import FastAPI, HTTPException, UploadFile, File, Form
+from fastapi.responses import FileResponse, StreamingResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from pydantic_ai.exceptions import ModelHTTPError
-from python_multipart.multipart import parse_options_header
 
 from hr_breaker.agents import extract_name, parse_job_posting
-from hr_breaker.config import get_settings, settings_override
+from hr_breaker.config import get_settings, logger, settings_override
 from hr_breaker.models import (
-    LANGUAGE_MODES,
     GeneratedPDF,
     ResumeSource,
+    LANGUAGE_MODES,
     get_language_safe,
     resolve_target_language,
-)
+ )
 from hr_breaker.models.profile import ProfileDocument
 from hr_breaker.orchestration import optimize_for_job
 from hr_breaker.services import (
-    CloudflareBlockedError,
-    JobCache,
     PDFStorage,
     ResumeCache,
-    ScrapingError,
+    JobCache,
     scrape_job_posting,
+    ScrapingError,
+    CloudflareBlockedError,
 )
-from hr_breaker.services.local_files import write_file
-from hr_breaker.services.pdf_parser import load_resume_content_from_upload
-from hr_breaker.services.pdf_storage import generate_run_id
-from hr_breaker.utils.errors import InputError, redacted_exception
-from hr_breaker.utils.optimization_telemetry import (
-    accumulate_usage_totals,
-    telemetry_reporter,
-    zero_usage_totals,
-)
+from hr_breaker.utils.optimization_telemetry import accumulate_usage_totals, telemetry_reporter, zero_usage_totals
 
-logger = logging.getLogger(__name__)
+from hr_breaker.services.pdf_storage import generate_run_id
+from hr_breaker.services.pdf_parser import load_resume_content_from_upload
 
 STATIC_DIR = Path(__file__).parent / "static"
 
@@ -63,20 +48,13 @@ class _SSELogHandler(logging.Handler):
 
     def emit(self, record: logging.LogRecord) -> None:
         try:
-            # Browser clients only need the message. Keep tracebacks in local logs.
-            record = copy.copy(record)
-            record.exc_info = record.exc_text = None
-            _emit(
-                "log",
-                {
-                    "level": record.levelname,
-                    "message": self.format(record),
-                    "logger": record.name,
-                },
-            )
-        except (OSError, ValueError, TypeError, KeyError, RuntimeError):
+            _emit("log", {
+                "level": record.levelname,
+                "message": self.format(record),
+                "logger": record.name,
+            })
+        except Exception:
             self.handleError(record)
-
 
 # NOTE: Module-level mutable state requires single-worker uvicorn (the default).
 # Do not use multiple workers — _active_optimization is not shared across processes.
@@ -86,27 +64,10 @@ class _SSELogHandler(logging.Handler):
 _active_optimization: dict | None = None
 
 
-async def require_local_access(request: Request) -> None:
-    """The UI handles private documents and only serves local requests."""
-    if (
-        not request.client
-        or request.client.host not in {"127.0.0.1", "::1"}
-        or request.url.hostname not in {"127.0.0.1", "::1", "localhost"}
-    ):
-        raise HTTPException(status_code=403, detail="Local requests only")
-    origin = request.headers.get("origin")
-    site = request.headers.get("sec-fetch-site")
-    if (origin and origin != f"{request.url.scheme}://{request.url.netloc}") or (
-        site and site not in {"same-origin", "none"}
-    ):
-        raise HTTPException(status_code=403, detail="Same-origin requests only")
-
-
-app = FastAPI(title="HR-Breaker", dependencies=[Depends(require_local_access)])
+app = FastAPI(title="HR-Breaker")
 
 
 # --- API Models ---
-
 
 class ProviderOverride(BaseModel):
     base_url: str | None = None
@@ -182,7 +143,6 @@ class AddNoteRequest(BaseModel):
 
 # --- Endpoints ---
 
-
 @app.get("/", response_class=HTMLResponse)
 async def index():
     index_path = STATIC_DIR / "index.html"
@@ -209,9 +169,7 @@ async def get_app_settings():
             "translation": settings.filter_translation_threshold,
         },
         "api_keys_set": {
-            "gemini": bool(
-                os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
-            ),
+            "gemini": bool(os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")),
             "openrouter": bool(os.environ.get("OPENROUTER_API_KEY")),
             "openai": bool(os.environ.get("OPENAI_API_KEY")),
             "anthropic": bool(os.environ.get("ANTHROPIC_API_KEY")),
@@ -220,62 +178,30 @@ async def get_app_settings():
     }
 
 
-def _invalid_input(error: ValueError) -> JSONResponse:
-    # Provider and Pydantic messages may include API keys or resume content.
-    message = str(error) if isinstance(error, InputError) else "Invalid request data"
-    return JSONResponse(status_code=400, content={"error": message})
-
-
-async def _read_upload(file: UploadFile) -> tuple[str, bytes]:
-    """Recognize extensionless PDF uploads when both the header and content agree."""
-    data = await file.read()
-    filename = file.filename or "uploaded"
-    media_type, _ = parse_options_header(file.content_type)
-    if (
-        not Path(filename).suffix
-        and media_type == b"application/pdf"
-        and data.startswith(b"%PDF-")
-    ):
-        filename += ".pdf"
-    return filename, data
-
-
 @app.post("/api/resume/upload")
 async def upload_resume(
-    file: Annotated[UploadFile, File()],
+    file: UploadFile = File(...),
     flash_model: str | None = Form(None),
     reasoning_effort: str | None = Form(None),
     api_keys_json: str | None = Form(None),
     providers_json: str | None = Form(None),
 ):
-    filename, data = await _read_upload(file)
+    data = await file.read()
     try:
-        content = load_resume_content_from_upload(filename, data)
-    except (OSError, ValueError, RuntimeError):
-        return JSONResponse(status_code=400, content={"error": "Failed to read file"})
+        content = load_resume_content_from_upload(file.filename, data)
+    except Exception as e:
+        return JSONResponse(status_code=400, content={"error": f"Failed to read file: {e}"})
 
     try:
-        req = _request_from_form(
-            flash_model, reasoning_effort, api_keys_json, providers_json
-        )
+        req = _request_from_form(flash_model, reasoning_effort, api_keys_json, providers_json)
         with settings_override(_build_overrides(req)):
             first_name, last_name, language_code = await extract_name(content)
     except ValueError as e:
-        return _invalid_input(e)
+        return JSONResponse(status_code=400, content={"error": str(e)})
     except Exception as e:
-        logger.exception("Failed to extract name", exc_info=redacted_exception(e))
-        return JSONResponse(
-            status_code=500, content={"error": "Failed to extract name"}
-        )
+        return JSONResponse(status_code=500, content={"error": f"Failed to extract name: {e}"})
 
-    source = ResumeSource(
-        content=content,
-        first_name=first_name,
-        last_name=last_name,
-        language_code=language_code,
-        filename=file.filename,
-        source_type="upload",
-    )
+    source = ResumeSource(content=content, first_name=first_name, last_name=last_name, language_code=language_code, filename=file.filename, source_type="upload")
 
     # Cache
     ResumeCache().put(source)
@@ -297,21 +223,11 @@ async def paste_resume(req: PasteResumeRequest):
         with settings_override(_build_overrides(req)):
             first_name, last_name, language_code = await extract_name(content)
     except ValueError as e:
-        return _invalid_input(e)
+        return JSONResponse(status_code=400, content={"error": str(e)})
     except Exception as e:
-        logger.exception("Failed to extract name", exc_info=redacted_exception(e))
-        return JSONResponse(
-            status_code=500, content={"error": "Failed to extract name"}
-        )
+        return JSONResponse(status_code=500, content={"error": f"Failed to extract name: {e}"})
 
-    source = ResumeSource(
-        content=content,
-        first_name=first_name,
-        last_name=last_name,
-        language_code=language_code,
-        filename="pasted",
-        source_type="paste",
-    )
+    source = ResumeSource(content=content, first_name=first_name, last_name=last_name, language_code=language_code, filename="pasted", source_type="paste")
 
     ResumeCache().put(source)
 
@@ -368,15 +284,9 @@ async def scrape_job(req: ScrapeJobRequest):
         checksum = JobCache().put(text, source=req.url)
         return {"text": text, "checksum": checksum}
     except CloudflareBlockedError:
-        return {
-            "error": "cloudflare",
-            "message": "Site has bot protection. Copy & paste instead.",
-        }
-    except ScrapingError:
-        return {
-            "error": "scrape_failed",
-            "message": "Could not read the posting. Paste the text instead.",
-        }
+        return {"error": "cloudflare", "message": "Site has bot protection. Copy & paste instead."}
+    except ScrapingError as e:
+        return {"error": "scrape_failed", "message": str(e)}
 
 
 @app.post("/api/job/paste")
@@ -424,11 +334,9 @@ async def delete_cached_job(checksum: str):
 
 # --- Provider endpoints ---
 
-
 @app.post("/api/providers/check")
 async def check_provider(req: ProviderCheckRequest):
     from hr_breaker.services.llm_providers import fetch_provider_catalog
-
     result = await fetch_provider_catalog(
         provider=req.provider,
         api_key=req.api_key,
@@ -439,11 +347,9 @@ async def check_provider(req: ProviderCheckRequest):
 
 # --- Profile endpoints ---
 
-
 @app.get("/api/profile/")
 async def list_profiles():
     from hr_breaker.services.profile_store import ProfileStore
-
     store = ProfileStore()
     profiles = store.list_profiles()
     return [
@@ -458,28 +364,9 @@ async def list_profiles():
     ]
 
 
-async def _profile_content(
-    file: UploadFile | None, content: str | None
-) -> tuple[str, str, bytes | None]:
-    if not file and not content:
-        raise InputError("Provide either file or content")
-    if file and content:
-        raise InputError("Provide file or content, not both")
-    if file:
-        filename, data = await _read_upload(file)
-        try:
-            return load_resume_content_from_upload(filename, data), filename, data
-        except (OSError, ValueError, RuntimeError) as error:
-            raise InputError("Failed to read file") from error
-    text = (content or "").strip()
-    if not text:
-        raise InputError("Empty content")
-    return text, "Pasted resume", None
-
-
 @app.post("/api/profile/quick-create")
 async def quick_create_profile(
-    file: Annotated[UploadFile | None, File()] = None,
+    file: UploadFile | None = File(None),
     content: str | None = Form(None),
     flash_model: str | None = Form(None),
     reasoning_effort: str | None = Form(None),
@@ -487,46 +374,60 @@ async def quick_create_profile(
     providers_json: str | None = Form(None),
 ):
     """Create a profile from a single file or pasted text in one call."""
-    from hr_breaker.services.extraction_worker import extraction_worker
     from hr_breaker.services.profile_store import ProfileStore
+    from hr_breaker.services.extraction_worker import extraction_worker
+
+    if not file and not content:
+        return JSONResponse(status_code=400, content={"error": "Provide either file or content"})
+    if file and content:
+        return JSONResponse(status_code=400, content={"error": "Provide file or content, not both"})
 
     store = ProfileStore()
 
     try:
-        req = _request_from_form(
-            flash_model, reasoning_effort, api_keys_json, providers_json
-        )
+        req = _request_from_form(flash_model, reasoning_effort, api_keys_json, providers_json)
         overrides = _build_overrides(req)
     except ValueError as e:
-        return _invalid_input(e)
+        return JSONResponse(status_code=400, content={"error": str(e)})
 
-    try:
-        raw_content, filename, data = await _profile_content(file, content)
-    except InputError as error:
-        return _invalid_input(error)
-    try:
-        with settings_override(overrides):
-            first_name, last_name, language_code = await extract_name(raw_content)
-    except ValueError as e:
-        return _invalid_input(e)
-    except Exception as e:
-        logger.exception("Failed to extract name", exc_info=redacted_exception(e))
-        return JSONResponse(
-            status_code=500, content={"error": "Failed to extract name"}
-        )
+    if file:
+        data = await file.read()
+        filename = file.filename or "uploaded"
+        try:
+            raw_content = load_resume_content_from_upload(filename, data)
+        except Exception as e:
+            return JSONResponse(status_code=400, content={"error": f"Failed to read file: {e}"})
 
-    display_name = " ".join(filter(None, [first_name, last_name])) or filename
-    profile = store.create_profile(
-        display_name=display_name, first_name=first_name, last_name=last_name
-    )
-    if data is not None:
+        # Sync name extraction for immediate display name
+        try:
+            with settings_override(overrides):
+                first_name, last_name, language_code = await extract_name(raw_content)
+        except ValueError as e:
+            return JSONResponse(status_code=400, content={"error": str(e)})
+        except Exception as e:
+            return JSONResponse(status_code=500, content={"error": f"Failed to extract name: {e}"})
+
+        display_name = " ".join(filter(None, [first_name, last_name])) or filename
+        profile = store.create_profile(display_name=display_name, first_name=first_name, last_name=last_name)
         try:
             doc = store.add_upload(profile.id, filename=filename, data=data)
-        except (OSError, ValueError, RuntimeError):
-            return JSONResponse(
-                status_code=400, content={"error": "Failed to add document"}
-            )
+        except Exception as e:
+            return JSONResponse(status_code=400, content={"error": f"Failed to add document: {e}"})
     else:
+        raw_content = (content or "").strip()
+        if not raw_content:
+            return JSONResponse(status_code=400, content={"error": "Empty content"})
+
+        try:
+            with settings_override(overrides):
+                first_name, last_name, language_code = await extract_name(raw_content)
+        except ValueError as e:
+            return JSONResponse(status_code=400, content={"error": str(e)})
+        except Exception as e:
+            return JSONResponse(status_code=500, content={"error": f"Failed to extract name: {e}"})
+
+        display_name = " ".join(filter(None, [first_name, last_name])) or "Pasted resume"
+        profile = store.create_profile(display_name=display_name, first_name=first_name, last_name=last_name)
         doc = store.add_note(profile.id, title=display_name, content_text=raw_content)
 
     # Start background extraction
@@ -558,7 +459,6 @@ async def quick_create_profile(
 @app.post("/api/profile/")
 async def create_profile(req: CreateProfileRequest):
     from hr_breaker.services.profile_store import ProfileStore
-
     store = ProfileStore()
     profile = store.create_profile(display_name=req.name, instructions=req.instructions)
     return {"id": profile.id, "display_name": profile.display_name}
@@ -567,7 +467,6 @@ async def create_profile(req: CreateProfileRequest):
 @app.delete("/api/profile/{profile_id}")
 async def delete_profile(profile_id: str):
     from hr_breaker.services.profile_store import ProfileStore
-
     store = ProfileStore()
     profile = store.get_profile(profile_id)
     if not profile:
@@ -578,9 +477,8 @@ async def delete_profile(profile_id: str):
 
 @app.get("/api/profile/{profile_id}")
 async def get_profile(profile_id: str):
-    from hr_breaker.services.extraction_worker import extraction_worker
     from hr_breaker.services.profile_store import ProfileStore
-
+    from hr_breaker.services.extraction_worker import extraction_worker
     store = ProfileStore()
     profile = store.get_profile(profile_id)
     if not profile:
@@ -597,8 +495,7 @@ async def get_profile(profile_id: str):
         for d in documents
     ]
     active_doc_ids = [
-        d.id
-        for d in documents
+        d.id for d in documents
         if extraction_worker.get_status(d.id) in ("pending", "running")
     ]
     return {
@@ -613,43 +510,37 @@ async def get_profile(profile_id: str):
 @app.post("/api/profile/{profile_id}/document")
 async def add_profile_document(
     profile_id: str,
-    file: Annotated[UploadFile, File()],
+    file: UploadFile = File(...),
     flash_model: str | None = Form(None),
     reasoning_effort: str | None = Form(None),
     api_keys_json: str | None = Form(None),
     providers_json: str | None = Form(None),
 ):
-    from hr_breaker.services.extraction_worker import extraction_worker
     from hr_breaker.services.profile_store import ProfileStore
-
+    from hr_breaker.services.extraction_worker import extraction_worker
     store = ProfileStore()
     profile = store.get_profile(profile_id)
     if not profile:
         raise HTTPException(status_code=404, detail="Profile not found")
 
+    data = await file.read()
     try:
-        overrides = _build_overrides(
-            _request_from_form(
-                flash_model, reasoning_effort, api_keys_json, providers_json
-            )
-        )
-    except ValueError as e:
-        return _invalid_input(e)
-    filename, data = await _read_upload(file)
-    try:
-        doc = store.add_upload(profile_id, filename=filename, data=data)
-    except (OSError, ValueError, RuntimeError):
-        return JSONResponse(status_code=400, content={"error": "Failed to read file"})
+        doc = store.add_upload(profile_id, filename=file.filename, data=data)
+    except Exception as e:
+        return JSONResponse(status_code=400, content={"error": f"Failed to read file: {e}"})
 
+    try:
+        overrides = _build_overrides(_request_from_form(flash_model, reasoning_effort, api_keys_json, providers_json))
+    except ValueError as e:
+        return JSONResponse(status_code=400, content={"error": str(e)})
     extraction_worker.submit(profile_id, [doc.id], overrides=overrides or None)
     return {"id": doc.id, "title": doc.title, "kind": doc.kind}
 
 
 @app.delete("/api/profile/{profile_id}/document/{doc_id}")
 async def delete_profile_document(profile_id: str, doc_id: str):
-    from hr_breaker.services.extraction_worker import extraction_worker
     from hr_breaker.services.profile_store import ProfileStore
-
+    from hr_breaker.services.extraction_worker import extraction_worker
     store = ProfileStore()
     doc = store.get_document(profile_id, doc_id)
     if not doc:
@@ -661,32 +552,27 @@ async def delete_profile_document(profile_id: str, doc_id: str):
 
 @app.post("/api/profile/{profile_id}/note")
 async def add_profile_note(profile_id: str, req: AddNoteRequest):
-    from hr_breaker.services.extraction_worker import extraction_worker
     from hr_breaker.services.profile_store import ProfileStore
-
+    from hr_breaker.services.extraction_worker import extraction_worker
     store = ProfileStore()
     if not store.get_profile(profile_id):
         raise HTTPException(status_code=404, detail="Profile not found")
-    doc = store.add_note(
-        profile_id, title=req.title.strip(), content_text=req.content.strip()
-    )
+    doc = store.add_note(profile_id, title=req.title.strip(), content_text=req.content.strip())
     extraction_worker.submit(profile_id, [doc.id])
     return {"id": doc.id, "title": doc.title, "kind": doc.kind}
 
 
 @app.get("/api/profile/{profile_id}/extraction-status")
 async def profile_extraction_status(profile_id: str):
-    from hr_breaker.services.extraction_worker import extraction_worker
     from hr_breaker.services.profile_store import ProfileStore
-
+    from hr_breaker.services.extraction_worker import extraction_worker
     store = ProfileStore()
     profile = store.get_profile(profile_id)
     if not profile:
         raise HTTPException(status_code=404, detail="Profile not found")
     documents = store.list_documents(profile_id)
     statuses = {
-        d.id: extraction_worker.get_status(d.id)
-        or d.metadata.get("extraction_status", "pending")
+        d.id: extraction_worker.get_status(d.id) or d.metadata.get("extraction_status", "pending")
         for d in documents
     }
     logs = extraction_worker.drain_logs()
@@ -697,9 +583,8 @@ async def profile_extraction_status(profile_id: str):
 @app.post("/api/profile/{profile_id}/extract")
 async def re_extract_profile(profile_id: str, req: ProfileActionRequest | None = None):
     """Re-submit all profile documents for background extraction."""
-    from hr_breaker.services.extraction_worker import extraction_worker
     from hr_breaker.services.profile_store import ProfileStore
-
+    from hr_breaker.services.extraction_worker import extraction_worker
     store = ProfileStore()
     if not store.get_profile(profile_id):
         raise HTTPException(status_code=404, detail="Profile not found")
@@ -719,7 +604,6 @@ async def synthesize_profile(profile_id: str, req: SynthesizeProfileRequest):
         synthesize_profile_resume_source,
     )
     from hr_breaker.services.profile_store import ProfileStore
-
     store = ProfileStore()
     profile = store.get_profile(profile_id)
     if not profile:
@@ -727,37 +611,24 @@ async def synthesize_profile(profile_id: str, req: SynthesizeProfileRequest):
 
     all_documents = store.list_documents(profile_id)
     if not all_documents:
-        return JSONResponse(
-            status_code=400, content={"error": "Profile has no documents"}
-        )
+        return JSONResponse(status_code=400, content={"error": "Profile has no documents"})
 
     try:
         documents = _resolve_synthesis_documents(all_documents, req.selected_doc_ids)
     except ValueError as exc:
-        return _invalid_input(exc)
+        return JSONResponse(status_code=400, content={"error": str(exc)})
 
     overrides = _build_overrides(req)
     try:
         with settings_override(overrides):
             job_text = req.job_text or ""
-            job = JobPosting(
-                title="", company="", raw_text=job_text, description=job_text
-            )
+            job = JobPosting(title="", company="", raw_text=job_text, description=job_text)
             ranked = await rank_profile_documents(documents, job)
-            source = synthesize_profile_resume_source(
-                profile, documents, ranked
-            ).model_copy(
-                update={
-                    "source_type": "profile",
-                    "source_profile_id": profile.id,
-                    "source_profile_name": profile.display_name,
-                }
-            )
+            source = synthesize_profile_resume_source(profile, documents, ranked).model_copy(update={"source_type": "profile", "source_profile_id": profile.id, "source_profile_name": profile.display_name})
     except ValueError as e:
-        return _invalid_input(e)
+        return JSONResponse(status_code=400, content={"error": str(e)})
     except Exception as e:
-        logger.exception("Synthesis failed", exc_info=redacted_exception(e))
-        return JSONResponse(status_code=500, content={"error": "Synthesis failed"})
+        return JSONResponse(status_code=500, content={"error": f"Synthesis failed: {e}"})
 
     ResumeCache().put(source)
     return {
@@ -769,13 +640,13 @@ async def synthesize_profile(profile_id: str, req: SynthesizeProfileRequest):
 
 # --- Optimization ---
 
-
 def _sse_event(event: str, data: dict) -> str:
     return f"event: {event}\ndata: {json.dumps(data)}\n\n"
 
 
 def _emit(event: str, data: dict) -> None:
     """Record SSE event for replay and push to all subscriber queues."""
+    global _active_optimization
     if _active_optimization is None:
         return
     msg = _sse_event(event, data)
@@ -797,10 +668,7 @@ async def optimize_endpoint(req: OptimizeRequest):
     if _active_optimization is not None and not _active_optimization["task"].done():
         return JSONResponse(
             status_code=409,
-            content={
-                "error": "Optimization already running",
-                "id": _active_optimization["id"],
-            },
+            content={"error": "Optimization already running", "id": _active_optimization["id"]},
         )
 
     # Clear stale completed optimization
@@ -808,20 +676,12 @@ async def optimize_endpoint(req: OptimizeRequest):
 
     source = ResumeCache().get(req.resume_checksum)
     if not source:
-        return JSONResponse(
-            status_code=400,
-            content={"error": "Resume not found. Upload or paste first."},
-        )
+        return JSONResponse(status_code=400, content={"error": "Resume not found. Upload or paste first."})
 
     opt_id = str(uuid.uuid4())
     events: list[str] = []
 
-    _active_optimization = {
-        "id": opt_id,
-        "task": None,
-        "events": events,
-        "subscribers": [],
-    }
+    _active_optimization = {"id": opt_id, "task": None, "events": events, "subscribers": []}
 
     task = asyncio.create_task(_run_optimization(req, source))
     _active_optimization["task"] = task
@@ -840,6 +700,7 @@ async def optimize_endpoint(req: OptimizeRequest):
 
 async def _sse_generator(opt_id: str) -> AsyncGenerator[str, None]:
     """Stream events for the given optimization. Replays past events then streams live."""
+    global _active_optimization
     if _active_optimization is None or _active_optimization["id"] != opt_id:
         return
 
@@ -873,9 +734,7 @@ async def _sse_generator(opt_id: str) -> AsyncGenerator[str, None]:
 async def stream_optimization(optimization_id: str):
     """Reconnect to an active or completed optimization's SSE stream."""
     if _active_optimization is None or _active_optimization["id"] != optimization_id:
-        return JSONResponse(
-            status_code=404, content={"error": "Optimization not found"}
-        )
+        return JSONResponse(status_code=404, content={"error": "Optimization not found"})
 
     return StreamingResponse(
         _sse_generator(optimization_id),
@@ -890,17 +749,19 @@ async def stream_optimization(optimization_id: str):
 
 @app.post("/api/optimize/cancel")
 async def cancel_optimization():
+    global _active_optimization
 
     if _active_optimization is None:
-        return JSONResponse(
-            status_code=404, content={"error": "No active optimization"}
-        )
+        return JSONResponse(status_code=404, content={"error": "No active optimization"})
 
     task = _active_optimization["task"]
     if not task.done():
         task.cancel()
         # Wait for cancellation to propagate
-        await asyncio.gather(task, return_exceptions=True)
+        try:
+            await task
+        except (asyncio.CancelledError, Exception):
+            pass
 
     _cleanup_active()
     return {"ok": True}
@@ -908,13 +769,12 @@ async def cancel_optimization():
 
 @app.get("/api/optimize/status")
 async def optimization_status():
+    global _active_optimization
 
     if _active_optimization is None:
         return {"active": False, "id": None, "done": False}
 
-    task_done = (
-        _active_optimization["task"].done() if _active_optimization["task"] else False
-    )
+    task_done = _active_optimization["task"].done() if _active_optimization["task"] else False
     return {
         "active": True,
         "id": _active_optimization["id"],
@@ -923,11 +783,7 @@ async def optimization_status():
 
 
 def _selected_optimization_models(req: OptimizeRequest) -> list[str]:
-    return [
-        model
-        for model in (req.pro_model, req.flash_model, req.embedding_model)
-        if model
-    ]
+    return [model for model in (req.pro_model, req.flash_model, req.embedding_model) if model]
 
 
 def _selected_custom_provider_bases(req: OptimizeRequest) -> list[str]:
@@ -947,9 +803,7 @@ def _normalize_optimization_error(exc: Exception, req: OptimizeRequest) -> str:
             and "APIConnectionError" in text
             and "argument of type 'NoneType' is not iterable" in text
         ):
-            models = (
-                ", ".join(_selected_optimization_models(req)) or "the selected models"
-            )
+            models = ", ".join(_selected_optimization_models(req)) or "the selected models"
             custom_bases = _selected_custom_provider_bases(req)
             if custom_bases:
                 return (
@@ -960,20 +814,19 @@ def _normalize_optimization_error(exc: Exception, req: OptimizeRequest) -> str:
                 f"OpenAI-compatible provider request failed before the model returned a usable response. "
                 f"Check the API key, provider configuration, and model compatibility for: {models}."
             )
-    return f"Optimization failed ({type(exc).__name__})"
+    return str(exc)
 
 
 def _broadcast(msg: str | None) -> None:
     """Send a message to all subscriber queues (for reconnected clients)."""
+    global _active_optimization
     if _active_optimization is None:
         return
     for sub_queue in _active_optimization.get("subscribers", []):
         sub_queue.put_nowait(msg)
 
 
-def _default_synthesis_documents(
-    documents: list[ProfileDocument],
-) -> list[ProfileDocument]:
+def _default_synthesis_documents(documents: list[ProfileDocument]) -> list[ProfileDocument]:
     selected = [document for document in documents if document.included_by_default]
     return selected or documents
 
@@ -981,18 +834,18 @@ def _default_synthesis_documents(
 def _resolve_synthesis_documents(
     documents: list[ProfileDocument],
     selected_doc_ids: list[str] | None,
-) -> list[ProfileDocument]:
+ ) -> list[ProfileDocument]:
     if selected_doc_ids is None:
         return _default_synthesis_documents(documents)
 
     requested_ids = list(dict.fromkeys(selected_doc_ids))
     if not requested_ids:
-        raise InputError("Select at least one document for synthesis")
+        raise ValueError("Select at least one document for synthesis")
 
     documents_by_id = {document.id: document for document in documents}
     unknown_ids = [doc_id for doc_id in requested_ids if doc_id not in documents_by_id]
     if unknown_ids:
-        raise InputError("Unknown profile documents in synthesis scope")
+        raise ValueError("Unknown profile documents in synthesis scope")
 
     return [documents_by_id[doc_id] for doc_id in requested_ids]
 
@@ -1001,13 +854,7 @@ def _build_overrides(req: BaseModel | None) -> dict:
     """Build settings override dict from request fields."""
     data = req.model_dump(exclude_none=True) if req is not None else {}
     overrides: dict = {}
-    for field in (
-        "pro_model",
-        "flash_model",
-        "embedding_model",
-        "reasoning_effort",
-        "api_keys",
-    ):
+    for field in ("pro_model", "flash_model", "embedding_model", "reasoning_effort", "api_keys"):
         if field in data:
             overrides[field] = data[field]
     for scope, field_name in (
@@ -1033,7 +880,6 @@ def _build_overrides(req: BaseModel | None) -> dict:
                 overrides[threshold_map[short_name]] = value
     return overrides
 
-
 def _request_from_form(
     flash_model: str | None,
     reasoning_effort: str | None,
@@ -1044,7 +890,7 @@ def _request_from_form(
     content: str | None = None,
     job_text: str | None = None,
     request_cls: type[LLMOverrideRequest] = ProfileActionRequest,
-) -> LLMOverrideRequest:
+ ) -> LLMOverrideRequest:
     payload: dict = {}
     if flash_model:
         payload["flash_model"] = flash_model
@@ -1056,12 +902,12 @@ def _request_from_form(
         try:
             payload["api_keys"] = json.loads(api_keys_json)
         except json.JSONDecodeError as exc:
-            raise InputError(f"Invalid api_keys_json: {exc.msg}") from exc
+            raise ValueError(f"Invalid api_keys_json: {exc.msg}") from exc
     if providers_json:
         try:
             payload["providers"] = json.loads(providers_json)
         except json.JSONDecodeError as exc:
-            raise InputError(f"Invalid providers_json: {exc.msg}") from exc
+            raise ValueError(f"Invalid providers_json: {exc.msg}") from exc
     if content is not None:
         payload["content"] = content
     if job_text is not None:
@@ -1069,63 +915,16 @@ def _request_from_form(
     return request_cls(**payload)
 
 
+
 async def _run_optimization(req: OptimizeRequest, source: ResumeSource):
+    global _active_optimization
     overrides = _build_overrides(req)
     with settings_override(overrides):
         await _run_optimization_inner(req, source)
 
 
-def _save_pdf(
-    pdf_storage: PDFStorage,
-    source: ResumeSource,
-    job,
-    optimized,
-    run_id: str,
-    lang_code: str,
-) -> str | None:
-    pdf_filename = None
-    if optimized and optimized.pdf_bytes:
-        pdf_path = pdf_storage.generate_path(
-            source.first_name,
-            source.last_name,
-            job.company,
-            job.title,
-            lang_code=lang_code,
-            run_id=run_id,
-        )
-        pdf_path.parent.mkdir(parents=True, exist_ok=True)
-        write_file(pdf_path, optimized.pdf_bytes)
-        pdf_filename = pdf_path.name
-
-        pdf_record = GeneratedPDF(
-            path=pdf_path,
-            source_checksum=source.checksum,
-            company=job.company,
-            job_title=job.title,
-            first_name=source.first_name,
-            last_name=source.last_name,
-        )
-        pdf_storage.save_record(pdf_record)
-
-    return pdf_filename
-
-
-def _validation_results(validation) -> list[dict]:
-    return [
-        {
-            "filter_name": r.filter_name,
-            "passed": r.passed,
-            "score": r.score,
-            "threshold": r.threshold,
-            "skipped": r.skipped,
-            "issues": r.issues,
-            "suggestions": r.suggestions,
-        }
-        for r in validation.results
-    ]
-
-
 async def _run_optimization_inner(req: OptimizeRequest, source: ResumeSource):
+    global _active_optimization
 
     usage_totals = zero_usage_totals()
 
@@ -1136,9 +935,7 @@ async def _run_optimization_inner(req: OptimizeRequest, source: ResumeSource):
 
     # Attach SSE log handler so backend logs stream to the UI
     sse_handler = _SSELogHandler()
-    sse_handler.setFormatter(
-        logging.Formatter("%(asctime)s.%(msecs)03d %(message)s", "%H:%M:%S")
-    )
+    sse_handler.setFormatter(logging.Formatter("%(asctime)s.%(msecs)03d %(message)s", "%H:%M:%S"))
     root_logger = logging.getLogger("hr_breaker")
     original_level = root_logger.level
     root_logger.addHandler(sse_handler)
@@ -1158,35 +955,25 @@ async def _run_optimization_inner(req: OptimizeRequest, source: ResumeSource):
             job = await parse_job_posting(req.job_text)
 
             # Resolve language mode to concrete languages
-            target_language = resolve_target_language(
-                req.language, job.language_code, source.language_code
-            )
+            target_language = resolve_target_language(req.language, job.language_code, source.language_code)
             source_lang = get_language_safe(source.language_code)
             lang_code = target_language.code
 
-            _emit(
-                "status",
-                {
-                    "message": f"Job: {job.title} at {job.company} "
-                    f"(resume: {source_lang.english_name}, job: {get_language_safe(job.language_code).english_name}, "
-                    f"target: {target_language.english_name})"
-                },
-            )
+            _emit("status", {
+                "message": f"Job: {job.title} at {job.company} "
+                f"(resume: {source_lang.english_name}, job: {get_language_safe(job.language_code).english_name}, "
+                f"target: {target_language.english_name})"
+            })
 
             # Setup debug dir
             debug_dir = None
             if req.debug:
-                debug_dir = pdf_storage.generate_debug_dir(
-                    job.company, job.title, run_id=run_id
-                )
+                debug_dir = pdf_storage.generate_debug_dir(job.company, job.title, run_id=run_id)
 
             max_iterations = req.max_iterations or settings.max_iterations
 
             mode = "sequential" if req.sequential else "parallel"
-            _emit(
-                "status",
-                {"message": f"Optimizing (mode: {mode}, max: {max_iterations})..."},
-            )
+            _emit("status", {"message": f"Optimizing (mode: {mode}, max: {max_iterations})..."})
 
             # Update instructions on source if provided
             if req.instructions:
@@ -1197,13 +984,9 @@ async def _run_optimization_inner(req: OptimizeRequest, source: ResumeSource):
             def on_iteration(i, optimized, validation):
                 if req.debug and debug_dir:
                     if optimized.html:
-                        write_file(
-                            debug_dir / f"iteration_{i + 1}.html", optimized.html
-                        )
+                        (debug_dir / f"iteration_{i + 1}.html").write_text(optimized.html, encoding="utf-8")
                     if optimized.pdf_bytes:
-                        write_file(
-                            debug_dir / f"iteration_{i + 1}.pdf", optimized.pdf_bytes
-                        )
+                        (debug_dir / f"iteration_{i + 1}.pdf").write_bytes(optimized.pdf_bytes)
 
                 results_data = [
                     {
@@ -1217,16 +1000,13 @@ async def _run_optimization_inner(req: OptimizeRequest, source: ResumeSource):
                     }
                     for r in validation.results
                 ]
-                _emit(
-                    "iteration",
-                    {
-                        "iteration": i + 1,
-                        "max_iterations": max_iterations,
-                        "passed": validation.passed,
-                        "changes": optimized.changes,
-                        "results": results_data,
-                    },
-                )
+                _emit("iteration", {
+                    "iteration": i + 1,
+                    "max_iterations": max_iterations,
+                    "passed": validation.passed,
+                    "changes": optimized.changes,
+                    "results": results_data,
+                })
 
             optimized, validation, _ = await optimize_for_job(
                 source,
@@ -1240,27 +1020,53 @@ async def _run_optimization_inner(req: OptimizeRequest, source: ResumeSource):
                 source_language=source_lang,
             )
 
-            pdf_filename = _save_pdf(
-                pdf_storage, source, job, optimized, run_id, lang_code
-            )
-            _emit(
-                "complete",
+            pdf_filename = None
+            if optimized and optimized.pdf_bytes:
+                pdf_path = pdf_storage.generate_path(
+                    source.first_name, source.last_name, job.company, job.title,
+                    lang_code=lang_code,
+                    run_id=run_id,
+                )
+                pdf_path.parent.mkdir(parents=True, exist_ok=True)
+                pdf_path.write_bytes(optimized.pdf_bytes)
+                pdf_filename = pdf_path.name
+
+                pdf_record = GeneratedPDF(
+                    path=pdf_path,
+                    source_checksum=source.checksum,
+                    company=job.company,
+                    job_title=job.title,
+                    first_name=source.first_name,
+                    last_name=source.last_name,
+                )
+                pdf_storage.save_record(pdf_record)
+
+            final_results = [
                 {
-                    "pdf_filename": pdf_filename,
-                    "passed": validation.passed,
-                    "validation": _validation_results(validation),
-                    "job": {"title": job.title, "company": job.company},
-                },
-            )
+                    "filter_name": r.filter_name,
+                    "passed": r.passed,
+                    "score": r.score,
+                    "threshold": r.threshold,
+                    "skipped": r.skipped,
+                    "issues": r.issues,
+                    "suggestions": r.suggestions,
+                }
+                for r in validation.results
+            ]
+            _emit("complete", {
+                "pdf_filename": pdf_filename,
+                "passed": validation.passed,
+                "validation": final_results,
+                "job": {"title": job.title, "company": job.company},
+            })
 
     except asyncio.CancelledError:
         _emit("cancelled", {"message": "Optimization cancelled by user"})
         raise
     except Exception as e:
         message = _normalize_optimization_error(e, req)
-        logger.exception(
-            "Optimization error: %s", message, exc_info=redacted_exception(e)
-        )
+        logger.error("Optimization error: %s", message)
+        logger.debug("Optimization error details", exc_info=True)
         _emit("error", {"message": message})
     finally:
         # Detach SSE log handler and restore original level
@@ -1292,17 +1098,10 @@ async def list_history():
 @app.get("/api/pdf/{filename}")
 async def download_pdf(filename: str, inline: bool = False):
     settings = get_settings()
-    pdf_path = settings.output_dir / filename
-    if (
-        pdf_path.name != filename
-        or pdf_path.suffix.lower() != ".pdf"
-        or pdf_path.is_symlink()
-    ):
-        raise HTTPException(status_code=400, detail="Invalid filename")
-    pdf_path = pdf_path.resolve()
+    pdf_path = (settings.output_dir / filename).resolve()
     if not pdf_path.is_relative_to(settings.output_dir.resolve()):
         raise HTTPException(status_code=400, detail="Invalid filename")
-    if not pdf_path.is_file():
+    if not pdf_path.exists():
         raise HTTPException(status_code=404, detail="PDF not found")
     disposition = "inline" if inline else "attachment"
     return FileResponse(
@@ -1314,7 +1113,7 @@ async def download_pdf(filename: str, inline: bool = False):
 
 
 @app.post("/api/open-folder")
-def open_folder():
+async def open_folder():
     settings = get_settings()
     folder = str(settings.output_dir.resolve())
     settings.output_dir.mkdir(parents=True, exist_ok=True)

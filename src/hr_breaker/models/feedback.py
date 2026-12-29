@@ -1,6 +1,5 @@
 from datetime import datetime
 from pathlib import Path
-
 from pydantic import BaseModel, Field
 
 
@@ -11,9 +10,7 @@ class FilterResult(BaseModel):
     passed: bool
     score: float = Field(ge=0.0, le=1.0)
     threshold: float = Field(ge=0.0, le=1.0, default=0.5)
-    skipped: bool = Field(
-        default=False, description="Filter was not applicable and skipped"
-    )
+    skipped: bool = Field(default=False, description="Filter was not applicable and skipped")
     issues: list[str] = Field(default_factory=list)
     suggestions: list[str] = Field(default_factory=list)
     feedback: str = Field(default="", description="Free-form feedback for optimizer")
@@ -34,15 +31,13 @@ class ValidationResult(BaseModel):
         for r in self.results:
             if r.skipped or r.passed:
                 continue
-            lines.append(
-                f"[{r.filter_name}] Score: {r.score:.2f} (threshold: {r.threshold:.2f})"
-            )
-            for issue in r.issues:
-                lines.append(f"  - Issue: {issue}")
-            for suggestion in r.suggestions:
-                lines.append(f"  - Suggestion: {suggestion}")
-            if r.feedback:
-                lines.append(f"  - Feedback: {r.feedback}")
+                lines.append(f"[{r.filter_name}] Score: {r.score:.2f} (threshold: {r.threshold:.2f})")
+                for issue in r.issues:
+                    lines.append(f"  - Issue: {issue}")
+                for suggestion in r.suggestions:
+                    lines.append(f"  - Suggestion: {suggestion}")
+                if r.feedback:
+                    lines.append(f"  - Feedback: {r.feedback}")
         return "\n".join(lines)
 
 

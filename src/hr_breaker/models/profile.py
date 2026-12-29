@@ -70,7 +70,6 @@ class RankedProfileDocument(BaseModel):
 
 # --- Extraction models ---
 
-
 class ExperienceEntry(BaseModel):
     employer: str
     title: str
@@ -152,9 +151,7 @@ def extraction_has_signal(extraction: DocumentExtraction) -> bool:
     if any(_has_text(item) for item in extraction.publications):
         return True
     skills = extraction.skills
-    return any(
-        [skills.technical, skills.languages, skills.certifications, skills.awards]
-    )
+    return any([skills.technical, skills.languages, skills.certifications, skills.awards])
 
 
 def get_document_extraction(doc: ProfileDocument) -> DocumentExtraction | None:
@@ -167,7 +164,7 @@ def get_document_extraction(doc: ProfileDocument) -> DocumentExtraction | None:
         return None
     try:
         extraction = DocumentExtraction.model_validate(raw)
-    except ValueError:
+    except Exception:
         return None
     return extraction if extraction_has_signal(extraction) else None
 

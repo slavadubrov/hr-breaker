@@ -24,3 +24,4 @@ class BaseFilter(ABC):
         source_language: Language | None = None,
     ) -> FilterResult:
         """Evaluate the optimized resume against the job posting."""
+        pass

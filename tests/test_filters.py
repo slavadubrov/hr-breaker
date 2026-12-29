@@ -4,9 +4,10 @@ import pytest
 
 from hr_breaker.filters import (
     FilterRegistry,
+    HallucinationChecker,
     KeywordMatcher,
     VectorSimilarityMatcher,
-)
+ )
 from hr_breaker.models import JobPosting, OptimizedResume, ResumeSource
 
 
@@ -102,14 +103,16 @@ def test_filter_priorities_unique():
     seen = {}
     for name, priority in zip(names, priorities):
         if priority in seen:
-            pytest.fail(f"Duplicate priority {priority}: {seen[priority]} and {name}")
+            pytest.fail(
+                f"Duplicate priority {priority}: {seen[priority]} and {name}"
+            )
         seen[priority] = name
 
 
 @pytest.mark.asyncio
 async def test_vector_similarity_matcher_uses_settings_embedding_config(
     source_resume, job_posting
-):
+ ):
     optimized = OptimizedResume(
         html="<div>Test</div>",
         source_checksum=source_resume.checksum,
@@ -149,9 +152,6 @@ async def test_vector_similarity_matcher_uses_settings_embedding_config(
     mock_retry.assert_awaited_once_with(
         matcher.evaluate.__globals__["litellm_aembedding"],
         model="openai/text-embedding-3-small",
-        input=[
-            "Python Django PostgreSQL",
-            "Backend Engineer  Python Django PostgreSQL",
-        ],
+        input=["Python Django PostgreSQL", "Backend Engineer  Python Django PostgreSQL"],
         dimensions=768,
     )

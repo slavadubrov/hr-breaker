@@ -41,7 +41,10 @@ def get_language_safe(code: str | None) -> Language:
 LANGUAGE_MODES = [
     {"value": "from_job", "label": "From job posting"},
     {"value": "from_resume", "label": "From resume"},
-] + [{"value": lang.code, "label": lang.native_name} for lang in SUPPORTED_LANGUAGES]
+] + [
+    {"value": lang.code, "label": lang.native_name}
+    for lang in SUPPORTED_LANGUAGES
+]
 
 
 def resolve_target_language(

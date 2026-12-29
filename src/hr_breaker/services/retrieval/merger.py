@@ -13,7 +13,9 @@ from hr_breaker.models.profile import (
     RankedProfileDocument,
     SkillsEntry,
     get_document_extraction,
-)
+    extraction_has_signal,
+    document_needs_extraction,
+    )
 from hr_breaker.models.resume import ResumeSource
 
 _MAX_MERGED_SUMMARIES = 2
@@ -58,11 +60,7 @@ def _merge_exp(existing: ExperienceEntry, incoming: ExperienceEntry) -> Experien
     """Merge two entries for the same role: union bullets, prefer more specific end date."""
     merged_bullets = _merge_bullets(existing.bullets, incoming.bullets)
     # Prefer the end date that sorts later (more recent / more specific)
-    better_end = (
-        existing.end
-        if _exp_sort_key(existing) >= _exp_sort_key(incoming)
-        else incoming.end
-    )
+    better_end = existing.end if _exp_sort_key(existing) >= _exp_sort_key(incoming) else incoming.end
     return existing.model_copy(update={"bullets": merged_bullets, "end": better_end})
 
 
@@ -72,9 +70,7 @@ def _merge_edu(existing: EducationEntry, incoming: EducationEntry) -> EducationE
     field = existing.field or incoming.field
     start = existing.start or incoming.start
     end = existing.end or incoming.end
-    return existing.model_copy(
-        update={"notes": merged_notes, "field": field, "start": start, "end": end}
-    )
+    return existing.model_copy(update={"notes": merged_notes, "field": field, "start": start, "end": end})
 
 
 def _merge_proj(existing: ProjectEntry, incoming: ProjectEntry) -> ProjectEntry:
@@ -82,28 +78,8 @@ def _merge_proj(existing: ProjectEntry, incoming: ProjectEntry) -> ProjectEntry:
     merged_bullets = _merge_bullets(existing.bullets, incoming.bullets)
     url = existing.url or incoming.url
     # Prefer the longer description
-    description = (
-        existing.description
-        if len(existing.description) >= len(incoming.description)
-        else incoming.description
-    )
-    return existing.model_copy(
-        update={"bullets": merged_bullets, "url": url, "description": description}
-    )
-
-
-def _merge_personal_info(extractions: list[DocumentExtraction]) -> PersonalInfo:
-    fields = {}
-    links = {}
-    for ext in extractions:
-        info = ext.personal_info
-        for field in ("name", "email", "phone", "linkedin", "github", "website"):
-            if value := getattr(info, field):
-                fields.setdefault(field, value)
-        for link in info.other_links:
-            if cleaned := link.strip():
-                links[cleaned] = None
-    return PersonalInfo(**fields, other_links=list(links))
+    description = existing.description if len(existing.description) >= len(incoming.description) else incoming.description
+    return existing.model_copy(update={"bullets": merged_bullets, "url": url, "description": description})
 
 
 def merge_extractions(extractions: list[DocumentExtraction]) -> DocumentExtraction:
@@ -114,22 +90,50 @@ def merge_extractions(extractions: list[DocumentExtraction]) -> DocumentExtracti
     missing dates/fields are filled from the richer source, and end dates are
     reconciled by preferring the more specific/recent value.
     """
-    merged_pi = _merge_personal_info(extractions)
+    merged_pi = PersonalInfo()
+    seen_other_links: set[str] = set()
+    for ext in extractions:
+        pi = ext.personal_info
+        if not merged_pi.name and pi.name:
+            merged_pi = merged_pi.model_copy(update={"name": pi.name})
+        if not merged_pi.email and pi.email:
+            merged_pi = merged_pi.model_copy(update={"email": pi.email})
+        if not merged_pi.phone and pi.phone:
+            merged_pi = merged_pi.model_copy(update={"phone": pi.phone})
+        if not merged_pi.linkedin and pi.linkedin:
+            merged_pi = merged_pi.model_copy(update={"linkedin": pi.linkedin})
+        if not merged_pi.github and pi.github:
+            merged_pi = merged_pi.model_copy(update={"github": pi.github})
+        if not merged_pi.website and pi.website:
+            merged_pi = merged_pi.model_copy(update={"website": pi.website})
+        for link in pi.other_links:
+            norm = link.strip()
+            if norm and norm not in seen_other_links:
+                seen_other_links.add(norm)
+                merged_pi = merged_pi.model_copy(
+                    update={"other_links": merged_pi.other_links + [norm]}
+                )
 
-    summaries: dict[str, str] = {}
+    summaries: list[str] = []
     # Keyed dicts for content-aware merging
     experience_by_key: dict[tuple, ExperienceEntry] = {}
     education_by_key: dict[tuple, EducationEntry] = {}
     projects_by_key: dict[str, ProjectEntry] = {}
-    publications: dict[str, str] = {}
+    publications: list[str] = []
     technical: set[str] = set()
     languages: set[str] = set()
     certifications: set[str] = set()
     awards: set[str] = set()
 
+    seen_summaries: set[str] = set()
+    seen_publications: set[str] = set()
+
     for ext in extractions:
         for s in ext.summary:
-            summaries.setdefault(" ".join(s.split()), s)
+            key = " ".join(s.split())
+            if key not in seen_summaries:
+                seen_summaries.add(key)
+                summaries.append(s)
 
         # TODO: deduplication uses exact-match normalized keys. "Apple Computer Inc." and
         # "Apple" or "BS" vs "B.S." will not merge, creating duplicate entries. A fuzzy
@@ -157,7 +161,10 @@ def merge_extractions(extractions: list[DocumentExtraction]) -> DocumentExtracti
                 projects_by_key[key] = _merge_proj(projects_by_key[key], proj)
 
         for pub in ext.publications:
-            publications.setdefault(" ".join(pub.split()), pub)
+            key = " ".join(pub.split())
+            if key not in seen_publications:
+                seen_publications.add(key)
+                publications.append(pub)
 
         technical.update(ext.skills.technical)
         languages.update(ext.skills.languages)
@@ -168,7 +175,7 @@ def merge_extractions(extractions: list[DocumentExtraction]) -> DocumentExtracti
 
     return DocumentExtraction(
         personal_info=merged_pi,
-        summary=list(summaries.values())[:_MAX_MERGED_SUMMARIES],
+        summary=summaries[:_MAX_MERGED_SUMMARIES],
         experience=experience,
         education=list(education_by_key.values()),
         skills=SkillsEntry(
@@ -178,45 +185,44 @@ def merge_extractions(extractions: list[DocumentExtraction]) -> DocumentExtracti
             awards=sorted(awards),
         ),
         projects=list(projects_by_key.values()),
-        publications=list(publications.values()),
+        publications=publications,
     )
 
 
-def _format_contact(
-    extraction: DocumentExtraction, ranked: list[RankedProfileDocument] | None
-) -> list[str]:
+
+def format_extraction(
+    extraction: DocumentExtraction,
+    ranked: list[RankedProfileDocument] | None = None,
+) -> str:
+    """Render merged extraction as structured plain text for the optimizer."""
     lines: list[str] = []
+
     pi = extraction.personal_info
     if pi.name:
         lines.append(f"Candidate name: {pi.name}")
         lines.append("")
-    contact_parts = [
-        p for p in [pi.email, pi.phone, pi.linkedin, pi.github, pi.website] if p
-    ]
+    contact_parts = [p for p in [pi.email, pi.phone, pi.linkedin, pi.github, pi.website] if p]
     if contact_parts:
         lines.append("## Contact")
         lines.extend(contact_parts)
         lines.append("")
     if pi.other_links:
-        lines.append(
-            "## Additional links (for use inline with projects/publications, not in header)"
-        )
+        lines.append("## Additional links (for use inline with projects/publications, not in header)")
         lines.extend(pi.other_links)
         lines.append("")
 
     if ranked:
-        lines.append(
-            "## Source documents ranked by relevance to job (prioritize accordingly)"
-        )
+        lines.append("## Source documents ranked by relevance to job (prioritize accordingly)")
         for i, r in enumerate(ranked[:6], 1):
             lines.append(f"{i}. {r.document.title} (score: {r.score:.2f})")
         lines.append("")
 
-    return lines
+    if extraction.summary:
+        lines.append("## Summary")
+        for s in extraction.summary:
+            lines.append(s.strip())
+        lines.append("")
 
-
-def _format_history(extraction: DocumentExtraction) -> list[str]:
-    lines: list[str] = []
     if extraction.experience:
         lines.append("## Experience")
         for exp in extraction.experience:
@@ -239,11 +245,7 @@ def _format_history(extraction: DocumentExtraction) -> list[str]:
                 lines.append(f"  {n}")
         lines.append("")
 
-    return lines
-
-
-def _format_skills(skills: SkillsEntry) -> list[str]:
-    lines: list[str] = []
+    skills = extraction.skills
     if any([skills.technical, skills.languages, skills.certifications, skills.awards]):
         lines.append("## Skills")
         if skills.technical:
@@ -256,25 +258,6 @@ def _format_skills(skills: SkillsEntry) -> list[str]:
             lines.append(f"Awards: {', '.join(skills.awards)}")
         lines.append("")
 
-    return lines
-
-
-def format_extraction(
-    extraction: DocumentExtraction,
-    ranked: list[RankedProfileDocument] | None = None,
-) -> str:
-    """Render merged extraction as structured plain text for the optimizer."""
-    lines: list[str] = []
-
-    lines.extend(_format_contact(extraction, ranked))
-    if extraction.summary:
-        lines.append("## Summary")
-        for s in extraction.summary:
-            lines.append(s.strip())
-        lines.append("")
-
-    lines.extend(_format_history(extraction))
-    lines.extend(_format_skills(extraction.skills))
     if extraction.projects:
         lines.append("## Projects")
         for proj in extraction.projects:
@@ -308,7 +291,7 @@ def split_full_name(name: str | None) -> tuple[str | None, str | None]:
 
 def resolve_profile_name_parts(
     profile: Profile, *, extracted_name: str | None
-) -> tuple[str | None, str | None, str | None]:
+ ) -> tuple[str | None, str | None, str | None]:
     extracted_first, extracted_last = split_full_name(extracted_name)
     display_first, display_last = split_full_name(profile.display_name)
 
@@ -324,35 +307,6 @@ def resolve_profile_name_parts(
 
     best_name = " ".join(part for part in [first_name, last_name] if part) or None
     return first_name, last_name, best_name
-
-
-def _raw_documents(
-    unextracted_docs: list[ProfileDocument],
-    ranked: list[RankedProfileDocument],
-    remaining: int,
-) -> str:
-    body = ""
-    appended: list[str] = []
-    skipped: list[str] = []
-    score_by_id = {r.document.id: r.score for r in ranked}  # empty dict when ranked=[]
-    # Sort unextracted by relevance score descending so the most relevant fit first
-    unextracted_sorted = sorted(
-        unextracted_docs,
-        key=lambda d: -score_by_id.get(d.id, 0.0),
-    )
-    for doc in unextracted_sorted:
-        section = f"\n\n## {doc.title} [{doc.kind}] (raw — extraction unavailable)\n{doc.content_text.strip()}"
-        if len(section) <= remaining:
-            appended.append(section)
-            remaining -= len(section)
-        else:
-            skipped.append(doc.title)
-    if appended:
-        body += "".join(appended)
-    if skipped:
-        body += f"\n\nNote: extraction unavailable, omitted (over budget): {', '.join(skipped)}"
-
-    return body
 
 
 def synthesize_from_extractions(
@@ -386,18 +340,34 @@ def synthesize_from_extractions(
     )
     if best_name and best_name != merged.personal_info.name:
         merged = merged.model_copy(
-            update={
-                "personal_info": merged.personal_info.model_copy(
-                    update={"name": best_name}
-                )
-            }
+            update={"personal_info": merged.personal_info.model_copy(update={"name": best_name})}
         )
 
     body = format_extraction(merged, ranked=ranked or None)
 
+    # Append raw text for unextracted docs within remaining budget
     if unextracted_docs:
-        remaining = max_chars - len(header) - len(body) - 4
-        body += _raw_documents(unextracted_docs, ranked, remaining)
+        used = len(header) + len(body) + 4  # 4 for "\n\n" separators
+        remaining = max_chars - used
+        appended: list[str] = []
+        skipped: list[str] = []
+        score_by_id = {r.document.id: r.score for r in ranked}  # empty dict when ranked=[]
+        # Sort unextracted by relevance score descending so the most relevant fit first
+        unextracted_sorted = sorted(
+            unextracted_docs,
+            key=lambda d: -score_by_id.get(d.id, 0.0),
+        )
+        for doc in unextracted_sorted:
+            section = f"\n\n## {doc.title} [{doc.kind}] (raw — extraction unavailable)\n{doc.content_text.strip()}"
+            if len(section) <= remaining:
+                appended.append(section)
+                remaining -= len(section)
+            else:
+                skipped.append(doc.title)
+        if appended:
+            body += "".join(appended)
+        if skipped:
+            body += f"\n\nNote: extraction unavailable, omitted (over budget): {', '.join(skipped)}"
 
     return ResumeSource(
         content=f"{header}\n\n{body}".strip(),
@@ -436,9 +406,7 @@ def synthesize_from_whole_docs(
     if skipped:
         body += f"\n\nNote: omitted (over budget): {', '.join(skipped)}"
 
-    first_name, last_name, _best_name = resolve_profile_name_parts(
-        profile, extracted_name=None
-    )
+    first_name, last_name, best_name = resolve_profile_name_parts(profile, extracted_name=None)
     return ResumeSource(
         content=f"{header}\n\n{body}".strip(),
         first_name=first_name,

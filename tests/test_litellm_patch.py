@@ -16,14 +16,13 @@ from pydantic_ai.messages import (
     TextPart,
     ToolCallPart,
     UserPromptPart,
-)
+    )
 
 from hr_breaker.litellm_patch import (
     _convert_user_content,
     _patched_map_messages,
     apply,
-)
-
+ )
 
 class TestConvertUserContent:
     def test_plain_string(self):
@@ -51,32 +50,26 @@ class TestConvertUserContent:
 
     def test_mixed_text_and_image(self):
         png_bytes = b"img"
-        result = _convert_user_content(
-            [
-                "Describe this image:",
-                BinaryContent(data=png_bytes, media_type="image/png"),
-            ]
-        )
+        result = _convert_user_content([
+            "Describe this image:",
+            BinaryContent(data=png_bytes, media_type="image/png"),
+        ])
         assert len(result) == 2
         assert result[0] == {"type": "text", "text": "Describe this image:"}
         assert result[1]["type"] == "image_url"
 
     def test_image_url_object(self):
-        result = _convert_user_content(
-            [
-                ImageUrl(url="https://example.com/img.png"),
-            ]
-        )
+        result = _convert_user_content([
+            ImageUrl(url="https://example.com/img.png"),
+        ])
         assert result == [
             {"type": "image_url", "image_url": {"url": "https://example.com/img.png"}},
         ]
 
     def test_non_image_binary_falls_back_to_text(self):
-        result = _convert_user_content(
-            [
-                BinaryContent(data=b"audio data", media_type="audio/mp3"),
-            ]
-        )
+        result = _convert_user_content([
+            BinaryContent(data=b"audio data", media_type="audio/mp3"),
+        ])
         assert result == [
             {"type": "text", "text": "[audio/mp3 binary content]"},
         ]
@@ -86,12 +79,10 @@ class TestPatchedMapMessages:
     @pytest.mark.asyncio
     async def test_system_and_user_text(self):
         messages = [
-            ModelRequest(
-                parts=[
-                    SystemPromptPart(content="You are helpful"),
-                    UserPromptPart(content="Hello"),
-                ]
-            ),
+            ModelRequest(parts=[
+                SystemPromptPart(content="You are helpful"),
+                UserPromptPart(content="Hello"),
+            ]),
         ]
         # Call as unbound method (self=None since we don't need instance state)
         result = await _patched_map_messages(None, messages)
@@ -104,16 +95,12 @@ class TestPatchedMapMessages:
     async def test_user_with_image(self):
         png_bytes = b"fake png"
         messages = [
-            ModelRequest(
-                parts=[
-                    UserPromptPart(
-                        content=[
-                            "Check this resume:",
-                            BinaryContent(data=png_bytes, media_type="image/png"),
-                        ]
-                    ),
-                ]
-            ),
+            ModelRequest(parts=[
+                UserPromptPart(content=[
+                    "Check this resume:",
+                    BinaryContent(data=png_bytes, media_type="image/png"),
+                ]),
+            ]),
         ]
         result = await _patched_map_messages(None, messages)
         assert len(result) == 1
@@ -137,15 +124,13 @@ class TestPatchedMapMessages:
     @pytest.mark.asyncio
     async def test_model_response_with_tool_call(self):
         messages = [
-            ModelResponse(
-                parts=[
-                    ToolCallPart(
-                        tool_name="check_length",
-                        args='{"html": "<p>test</p>"}',
-                        tool_call_id="call_1",
-                    ),
-                ]
-            ),
+            ModelResponse(parts=[
+                ToolCallPart(
+                    tool_name="check_length",
+                    args='{"html": "<p>test</p>"}',
+                    tool_call_id="call_1",
+                ),
+            ]),
         ]
         result = await _patched_map_messages(None, messages)
         assert len(result) == 1
@@ -153,6 +138,7 @@ class TestPatchedMapMessages:
         assert msg["role"] == "assistant"
         assert len(msg["tool_calls"]) == 1
         assert msg["tool_calls"][0]["function"]["name"] == "check_length"
+
 
     @pytest.mark.asyncio
     async def test_system_messages_are_hoisted_before_user_messages(self):
@@ -166,7 +152,6 @@ class TestPatchedMapMessages:
             {"role": "system", "content": "Late system"},
             {"role": "user", "content": "Hello first"},
         ]
-
 
 @pytest.fixture(autouse=True)
 def _reset_litellm_callbacks():
@@ -211,6 +196,7 @@ class TestLoggingWorkerPatch:
 
         async def noop():
             processed.set()
+            return None
 
         worker.ensure_initialized_and_enqueue(noop())
         await asyncio.wait_for(processed.wait(), timeout=1)
@@ -224,12 +210,12 @@ class TestLoggingWorkerPatch:
         processed = asyncio.Event()
 
         class FakeLoggingObj:
-            def __init__(self):
-                self.dynamic_async_success_callbacks = [object()]
-                self.dynamic_async_failure_callbacks = []
+            dynamic_async_success_callbacks = [object()]
+            dynamic_async_failure_callbacks = []
 
             async def async_success_handler(self):
                 processed.set()
+                return None
 
         logging_obj = FakeLoggingObj()
         worker.ensure_initialized_and_enqueue(logging_obj.async_success_handler())

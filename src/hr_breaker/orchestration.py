@@ -7,13 +7,14 @@ from contextlib import contextmanager
 
 from hr_breaker.agents import optimize_resume, parse_job_posting
 from hr_breaker.config import get_settings, logger
+from hr_breaker.models.language import Language
 from hr_breaker.filters import (
     ContentLengthChecker,
+    LLMChecker,
     DataValidator,
     FilterRegistry,
     HallucinationChecker,
     KeywordMatcher,
-    LLMChecker,
     VectorSimilarityMatcher,
 )
 from hr_breaker.models import (
@@ -26,7 +27,7 @@ from hr_breaker.models import (
     ValidationResult,
 )
 from hr_breaker.services.pdf_parser import extract_text_from_pdf_bytes
-from hr_breaker.services.renderer import HTMLRenderer, RenderError
+from hr_breaker.services.renderer import RenderError, HTMLRenderer
 
 # Ensure filters are registered
 _ = (
@@ -43,16 +44,13 @@ def _provider_for_model(model_name: str) -> str:
     return model_name.split("/", 1)[0] if "/" in model_name else "unknown"
 
 
-def _optimization_settings_summary_lines(
-    settings, *, max_iterations: int, parallel: bool, no_shame: bool
-) -> list[str]:
+def _optimization_settings_summary_lines(settings, *, max_iterations: int, parallel: bool, no_shame: bool) -> list[str]:
     return [
         f"Pro model: {settings.pro_model} / {_provider_for_model(settings.pro_model)}",
         f"Flash model: {settings.flash_model} / {_provider_for_model(settings.flash_model)}",
         f"Embedding model: {settings.embedding_model} / {_provider_for_model(settings.embedding_model)}",
         f"Optimization mode: {'parallel' if parallel else 'sequential'}, reasoning: {settings.reasoning_effort}, max iterations: {max_iterations}, no-shame: {no_shame}",
     ]
-
 
 def _optimizer_changes_log_message(changes: list[str]) -> str:
     if not changes:
@@ -84,16 +82,7 @@ async def run_filters(
         # Run all filters concurrently
         start = time.perf_counter()
         filter_instances = [filter_cls(no_shame=no_shame) for filter_cls in filters]
-        tasks = [
-            f.evaluate(
-                optimized,
-                job,
-                source,
-                language=language,
-                source_language=source_language,
-            )
-            for f in filter_instances
-        ]
+        tasks = [f.evaluate(optimized, job, source, language=language, source_language=source_language) for f in filter_instances]
         raw_results = await asyncio.gather(*tasks, return_exceptions=True)
         logger.debug(f"All filters (parallel): {time.perf_counter() - start:.2f}s")
 
@@ -131,9 +120,7 @@ async def run_filters(
 
         f = filter_cls(no_shame=no_shame)
         start = time.perf_counter()
-        result = await f.evaluate(
-            optimized, job, source, language=language, source_language=source_language
-        )
+        result = await f.evaluate(optimized, job, source, language=language, source_language=source_language)
         logger.debug(f"{filter_cls.name}: {time.perf_counter() - start:.2f}s")
         results.append(result)
 
@@ -142,15 +129,6 @@ async def run_filters(
             break
 
     return ValidationResult(results=results)
-
-
-async def _resolve_job(job: JobPosting | None, job_text: str | None) -> JobPosting:
-    if job is None:
-        if job_text is None:
-            raise ValueError("Either job_text or job must be provided")
-        with log_time("parse_job_posting"):
-            job = await parse_job_posting(job_text)
-    return job
 
 
 async def optimize_for_job(
@@ -198,7 +176,11 @@ async def optimize_for_job(
 
     renderer = HTMLRenderer()
 
-    job = await _resolve_job(job, job_text)
+    if job is None:
+        if job_text is None:
+            raise ValueError("Either job_text or job must be provided")
+        with log_time("parse_job_posting"):
+            job = await parse_job_posting(job_text)
     optimized = None
     validation = None
     last_attempt: str | None = None
@@ -215,14 +197,7 @@ async def optimize_for_job(
             validation=validation,
         )
         with log_time("optimize_resume"):
-            optimized = await optimize_resume(
-                source,
-                job,
-                ctx,
-                no_shame=no_shame,
-                user_instructions=user_instructions,
-                language=language,
-            )
+            optimized = await optimize_resume(source, job, ctx, no_shame=no_shame, user_instructions=user_instructions, language=language)
         logger.info(_optimizer_changes_log_message(optimized.changes))
         # Store last attempt for feedback (html or data depending on mode)
         last_attempt = (
@@ -250,13 +225,8 @@ async def optimize_for_job(
             )
         else:
             validation = await run_filters(
-                optimized,
-                job,
-                source,
-                parallel=parallel,
-                no_shame=no_shame,
-                language=language,
-                source_language=source_language,
+                optimized, job, source, parallel=parallel, no_shame=no_shame,
+                language=language, source_language=source_language,
             )
 
         if on_iteration:

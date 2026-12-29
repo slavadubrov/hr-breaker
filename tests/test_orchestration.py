@@ -1,14 +1,14 @@
 """Tests for orchestration module."""
 
-from unittest.mock import patch
-
 import pytest
+from unittest.mock import AsyncMock, patch, MagicMock
 
 from hr_breaker.models import (
     FilterResult,
     JobPosting,
     OptimizedResume,
     ResumeSource,
+    ValidationResult,
 )
 from hr_breaker.orchestration import run_filters
 
@@ -85,8 +85,8 @@ class TestRunFiltersParallel:
             assert len(validation.results) >= 1
             # The validation should not have passed (one filter crashed)
             # At minimum, the good result should be present
-            good_results = [
-                r for r in validation.results if r.filter_name == "GoodFilter"
-            ]
+            good_results = [r for r in validation.results if r.filter_name == "GoodFilter"]
             assert len(good_results) == 1
             assert good_results[0].passed
+
+

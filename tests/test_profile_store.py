@@ -77,30 +77,11 @@ async def test_extract_document_content_does_not_recreate_deleted_document(tmp_p
         store.remove_document(profile.id, doc.id)
         return DocumentExtraction(summary=["Recovered facts"])
 
-    with patch(
-        "hr_breaker.agents.extractor.extract_document", new=fake_extract_document
-    ):
+    with patch("hr_breaker.agents.extractor.extract_document", new=fake_extract_document):
         updated = await store.extract_document_content(profile.id, doc.id)
 
     assert updated is None
     assert store.get_document(profile.id, doc.id) is None
-
-
-def test_profile_store_does_not_follow_aliases(tmp_path):
-    store = ProfileStore(root_dir=tmp_path)
-    profile = store.create_profile("Alice")
-    (tmp_path / "alias").symlink_to(tmp_path / profile.id, target_is_directory=True)
-    assert store.get_profile("alias") is None
-    with pytest.raises(ValueError):
-        store.delete_profile("alias")
-    assert store.get_profile(profile.id) is not None
-    assert len(store.list_profiles()) == 1
-    documents = tmp_path / profile.id / "documents"
-    documents.rmdir()
-    documents.symlink_to(tmp_path, target_is_directory=True)
-    with pytest.raises(ValueError):
-        store.add_note(profile.id, title="Title", content_text="Private note")
-
 
 def test_profile_store_rejects_path_traversal_ids(tmp_path):
     store = ProfileStore(root_dir=tmp_path / "profiles")

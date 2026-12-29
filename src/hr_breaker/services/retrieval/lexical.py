@@ -1,5 +1,7 @@
 """Lexical (TF-IDF) document scoring against a job posting."""
 
+import re
+
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
@@ -17,10 +19,7 @@ def lexical_scores(job_text: str, documents: list[ProfileDocument]) -> list[floa
     """Return TF-IDF cosine similarity of each document against job_text."""
     if not documents:
         return []
-    corpus = [
-        job_text,
-        *[_normalize_text(document.content_text) for document in documents],
-    ]
+    corpus = [job_text, *[_normalize_text(document.content_text) for document in documents]]
     try:
         vectorizer = TfidfVectorizer(
             stop_words="english",

@@ -19,7 +19,6 @@ Extract:
 Be thorough in extracting keywords - include all technologies, tools, frameworks, methodologies mentioned.
 """
 
-
 @lru_cache
 def get_job_parser_agent() -> Agent:
     return Agent(
@@ -33,9 +32,7 @@ def get_job_parser_agent() -> Agent:
 async def parse_job_posting(text: str) -> JobPosting:
     """Parse job posting text into structured data."""
     agent = get_job_parser_agent()
-    result = await run_tracked_agent(
-        agent, f"Parse this job posting:\n\n{text}", component="JobParser"
-    )
+    result = await run_tracked_agent(agent, f"Parse this job posting:\n\n{text}", component="JobParser")
     job = result.output
     job.raw_text = text
     return job

@@ -1,5 +1,5 @@
 import logging
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import httpx
 
@@ -19,14 +19,8 @@ class WaybackScraper(BaseScraper):
 
     def __init__(self, max_age_days: int | None = None, timeout: float | None = None):
         settings = get_settings()
-        self.max_age_days = (
-            max_age_days
-            if max_age_days is not None
-            else settings.scraper_wayback_max_age_days
-        )
-        self.timeout = (
-            timeout if timeout is not None else settings.scraper_wayback_timeout
-        )
+        self.max_age_days = max_age_days if max_age_days is not None else settings.scraper_wayback_max_age_days
+        self.timeout = timeout if timeout is not None else settings.scraper_wayback_timeout
 
     def scrape(self, url: str) -> str:
         """Fetch job posting from Wayback Machine."""
@@ -36,7 +30,9 @@ class WaybackScraper(BaseScraper):
 
         logger.info(f"Using Wayback snapshot: {snapshot_url}")
 
-        with httpx.Client(follow_redirects=True, timeout=self.timeout) as client:
+        with httpx.Client(
+            follow_redirects=True, timeout=self.timeout
+        ) as client:
             response = client.get(snapshot_url)
             response.raise_for_status()
             html = response.text
@@ -73,9 +69,9 @@ class WaybackScraper(BaseScraper):
         # Check freshness
         try:
             snapshot_date = datetime.strptime(timestamp, "%Y%m%d%H%M%S").replace(
-                tzinfo=UTC
+                tzinfo=timezone.utc
             )
-            cutoff = datetime.now(UTC) - timedelta(days=self.max_age_days)
+            cutoff = datetime.now(timezone.utc) - timedelta(days=self.max_age_days)
             if snapshot_date < cutoff:
                 logger.info(
                     f"Wayback snapshot too old: {snapshot_date.date()} "
