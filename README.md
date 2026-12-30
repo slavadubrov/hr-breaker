@@ -72,12 +72,13 @@ uv run hr-breaker optimize --profile <id> job.txt
 
 ## What this version changes
 
-The original project is made for one person on one computer. These changes protect the private documents on it:
+HR-Breaker runs on your own computer and works with private documents. Four changes protect them, and the last one corrects a check:
 
 - The web page answers only requests from this computer and from the page itself. Everyone else gets status 403.
 - A model writes each page after it has read a posting from the web. When the page becomes a PDF, it cannot open files on your computer or web addresses.
-- The program does not follow symbolic links when it reads or writes résumés, profiles and PDFs.
+- The program does not follow symbolic links in its own folders, `output/` and `.cache/`.
 - An error message from a provider can contain your key or text from your résumé. The browser gets a short message, and the log leaves that text out.
+- On the command line, the check for invented facts now also reads the text from `-i`. Before, a fact that you added yourself counted as invented.
 
 It also runs on Python 3.12 to 3.14 and has a Makefile with Ruff, Pyrefly, Skylos and tests.
 
