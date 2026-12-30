@@ -1,143 +1,95 @@
 # HR-Breaker
 
-![Review a tailored resume for a job. Input, draft and review, export.](docs/workflow.svg)
+Give it your résumé and a job posting. A model writes a one-page PDF for that job, and eight checks look for invented facts, missing words from the posting and layout problems.
 
-With [uv](https://docs.astral.sh/uv/) and Make, run these commands from the repository root. Python 3.14 is the default. The PDF tests require Pango and its shared libraries on the library search path.
+This is my version of [btseytlin/hr-breaker](https://github.com/btseytlin/hr-breaker), where the idea and most of the code come from. My changes are [at the end](#what-this-version-changes).
 
-The temporary Pillow pin uses the upstream fix for GHSA-rr9w-vmjp-9cg9. Install Git, a C compiler and the libjpeg and zlib development headers before running setup. Switch back to PyPI after a release includes the fix.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/how-a-draft-is-checked.dark.svg">
+  <img alt="A writer model reads your résumé and the job posting and writes one page. Eight checks read the draft: two compare it with your résumé, three read the page alone, three compare it with the posting. If a check fails, the draft goes back with the scores and reasons. The PDF is saved when all checks pass, or with a warning after the fifth draft." src="docs/diagrams/how-a-draft-is-checked.svg" width="840">
+</picture>
+
+Read the PDF before you send it. If the fifth draft still fails a check, the program saves it and prints `Warning: Not all filters passed`. Also, four of the checks are only the opinion of a model.
+
+## Start
+
+You need [uv](https://docs.astral.sh/uv/), Make, Git, a C compiler and Pango, the library that draws the text in the PDF.
 
 ```sh
+# macOS
+brew install pango gdk-pixbuf libffi jpeg-turbo
+# Debian, Ubuntu
+sudo apt-get install libpango-1.0-0 libpangocairo-1.0-0 libgdk-pixbuf-2.0-0 \
+  libjpeg-dev zlib1g-dev libfreetype6-dev
+
 make setup
-make test
+cp .env.example .env        # then write your GEMINI_API_KEY into .env
+uv run hr-breaker serve     # opens http://localhost:8899
 ```
 
-Resume optimization tool that transforms any resume into a job-specific, ATS-friendly PDF.
+In the browser, drop your résumé, add the posting as text or as a web address, and start. The page shows the scores of each draft while the program works.
 
-![Python 3.12–3.14](https://img.shields.io/badge/python-3.12--3.14-blue.svg)
+**The similarity check needs a second key.** By default it uses OpenRouter and `OPENROUTER_API_KEY`. Without that key the check cannot run and counts as passed. To use your Gemini key for it as well, add this line to `.env`:
 
-## Features
-
-- **Any format in** - LaTeX, plain text, markdown, HTML, PDF
-- **Optimized PDF out** - Single-page, professionally formatted
-- **LLM-powered optimization** - Tailors content to job requirements
-- **Minimal changes** - Preserves your content, only restructures for fit
-- **No fabrication** - Hallucination detection prevents made-up claims
-- **Opinionated formatting** - Follows proven resume guidelines (one page, no fluff, etc.)
-- **Multi-filter validation** - ATS simulation, keyword matching, structure checks
-- **Profile system** - Group multiple resume documents into profiles with LLM-powered extraction and synthesis
-- **User instructions** - Guide the optimizer with extra context ("Focus on Python", "Add K8s cert")
-- **Multi-language output** - Auto-detect language from job/resume, or force a specific language (e.g. `-l ru`)
-- **Web UI + CLI** - FastAPI + Alpine.js web app or command-line
-- **Debug mode** - Inspect optimization iterations
-- **Cross-platform** - Works on macOS, Linux, and Windows
-
-## How It Works
-
-1. Upload resume in any text format (content source only)
-2. Provide job posting URL or text description
-3. LLM extracts content and generates optimized HTML resume
-4. System runs internal filters (ATS simulation, keyword matching, hallucination detection)
-5. If filters reject, regenerates using feedback
-6. When all checks pass, renders HTML→PDF via WeasyPrint
-
-## Quick Start
-
-```bash
-# Install
-uv sync
-
-# Configure
-cp .env.example .env
-# Edit .env and add your GEMINI_API_KEY (or configure another LLM provider)
-
-# Run web UI (auto-opens browser at http://localhost:8899)
-uv run hr-breaker serve
+```sh
+EMBEDDING_MODEL=gemini/gemini-embedding-001
 ```
 
-## Usage
+Your résumé and the posting go to these model providers. The files stay on your computer, in `output/` and `.cache/`.
 
-### Web UI
+## Command line
 
-Launch with `uv run hr-breaker serve` (default: http://localhost:8899). The web UI accepts local requests from the same origin. Keep it on your own machine. Anyone with local access can use the API.
-
-1. Drop a file or paste text to create a resume profile (or click an existing one)
-2. Enter job URL or paste description
-3. Configure settings in sidebar (models, API keys, filter thresholds)
-4. Click optimize — real-time progress via SSE
-5. Preview and download PDF
-
-Profiles group your resume documents — drop a file to auto-create a profile, or create one manually and add multiple documents. Click a profile to synthesize it into a resume, or click the edit icon to manage documents.
-
-### CLI
-
-```bash
-# From URL
-uv run hr-breaker optimize resume.txt https://example.com/job
-
-# From job description file
+```sh
 uv run hr-breaker optimize resume.txt job.txt
-
-# Debug mode (saves iterations) — on by default, -D to disable
-uv run hr-breaker optimize resume.txt job.txt -D
-
-# User instructions - guide the optimizer
-uv run hr-breaker optimize resume.txt job.txt -i "Focus on Python, add K8s cert"
-
-# Language modes: from_job (default), from_resume, en, ru, etc.
-uv run hr-breaker optimize resume.txt https://example.com/job -l ru
-uv run hr-breaker optimize resume.txt https://example.com/job -l from_job
-
-# Lenient mode - relaxes content constraints but still prevents fabricating experience. Use with caution!
-uv run hr-breaker optimize resume.txt job.txt --no-shame
-
-# List generated PDFs
-uv run hr-breaker list
+uv run hr-breaker optimize resume.pdf https://example.com/job
 ```
 
-## Output
+The result is a file such as `output/1230_1051-62fc5a27ef7e_jane_doe_example_gmbh_data_engineer_en.pdf`. A folder next to it holds every draft.
 
-- Final PDFs: `output/<MMDD_HHMM>_<name>_<company>_<role>_<lang>.pdf`
-- Debug iterations: `output/<MMDD_HHMM>_debug_<company>_<role>/`
-- Records: `output/index.json`
+| Option | Effect |
+| --- | --- |
+| `-i "Led a team of four in 2025"` | Adds a fact or a wish. The writer and the checks treat it as part of your résumé. |
+| `-l ru` | Writes in Russian. The program can write English and Russian. By default it uses the language of the posting, or English if it does not know that language. |
+| `-n 3` | Stops after three drafts. |
+| `--seq` | Runs the checks one after the other and stops at the first failure. This saves model calls. By default all checks run at the same time. |
+| `--no-shame` | Allows stronger wording. The limit for invented facts goes down from 0.9 to 0.6. |
+| `-D` | Does not save the drafts. |
 
-## Configuration
+Some job pages refuse automatic requests. The program then tries the copy in the Wayback Machine, and after that a browser, which you install once with `uv run playwright install chromium`. If nothing works, save the posting as a text file.
 
-Copy `.env.example` to `.env` and set `GEMINI_API_KEY` (or `GOOGLE_API_KEY`). Models are configurable via LiteLLM — any provider (OpenAI, Anthropic, Moonshot, etc.) works by setting `PRO_MODEL`, `FLASH_MODEL`, and the corresponding API key. To cap expensive responses, you can also set `MAX_TOKENS` (or the alias `MAX_OUTPUT_TOKENS`). See `.env.example` for all options.
+### Several documents about you
 
----
+A profile holds old résumés, project lists and publications. For each job the program picks the parts that fit.
 
-## Architecture
-
-```
-src/hr_breaker/
-├── agents/          # Pydantic-AI agents (optimizer, reviewer, etc.)
-├── filters/         # Validation plugins (ATS, keywords, hallucination)
-├── services/        # Rendering, scraping, caching, profiles
-│   └── scrapers/    # Job scraper implementations
-├── models/          # Pydantic data models
-├── static/          # Frontend (Alpine.js + CSS + JS)
-├── orchestration.py # Core optimization loop
-├── server.py        # FastAPI app (API + SSE streaming)
-└── cli.py           # Click CLI
+```sh
+uv run hr-breaker profile create "Jane Doe"
+uv run hr-breaker profile add <id> cv-2023.pdf projects.md
+uv run hr-breaker optimize --profile <id> job.txt
 ```
 
-**Filters** (run by priority):
+## Settings
 
-- 0: ContentLengthChecker - Size check
-- 1: DataValidator - HTML structure validation
-- 3: HallucinationChecker - Detect fabricated claims not supported by original resume
-- 4: KeywordMatcher - TF-IDF matching
-- 5: LLMChecker - Visual formatting check and LLM-based ATS simulation
-- 6: VectorSimilarityMatcher - Semantic similarity
-- 7: AIGeneratedChecker - Detect AI-sounding text
-- 8: TranslationQualityChecker - Translation quality (skipped when source == target language)
+[`.env.example`](.env.example) lists all settings: the models, the limit of each check, the number of drafts. The program calls models through [LiteLLM](https://docs.litellm.ai/docs/providers), so other providers work too. Set `PRO_MODEL` for the writer and the check for invented facts, `FLASH_MODEL` for the rest, and the key of that provider.
+
+## What this version changes
+
+HR-Breaker runs on your own computer and works with private documents. Four changes protect them, and the last one corrects a check:
+
+- The web page answers only requests from this computer and from the page itself. Everyone else gets status 403.
+- A model writes each page after it has read a posting from the web. When the page becomes a PDF, it cannot open files on your computer or web addresses.
+- The program does not follow symbolic links in its own folders, `output/` and `.cache/`.
+- An error message from a provider can contain your key or text from your résumé. The browser gets a short message, and the log leaves that text out.
+- On the command line, the check for invented facts now also reads the text from `-i`. Before, a fact that you added yourself counted as invented.
+
+It also runs on Python 3.12 to 3.14 and has a Makefile with Ruff, Pyrefly, Skylos and tests.
 
 ## Development
 
-```bash
-# Run tests
-uv run pytest tests/
-
-# Install dev dependencies
-uv sync --group dev
+```sh
+make format
+make check     # lint, types, scan, tests
 ```
+
+The tests need Pango, but no key. The loop is in [`orchestration.py`](src/hr_breaker/orchestration.py), the checks are in [`filters/`](src/hr_breaker/filters), the prompts in [`agents/`](src/hr_breaker/agents) and the design of the page in [`templates/`](templates).
+
+Pillow comes from Git until a release has the fix for GHSA-rr9w-vmjp-9cg9. That is why the setup needs a C compiler.
