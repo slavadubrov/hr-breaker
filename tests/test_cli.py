@@ -1,10 +1,12 @@
 import asyncio
+from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 from click.testing import CliRunner
 
 import hr_breaker.config as config_module
 from hr_breaker.cli import _resolve_inputs, cli
+from hr_breaker.models import JobPosting
 from hr_breaker.models.profile import DocumentExtraction
 from hr_breaker.services.profile_store import ProfileStore
 
@@ -21,6 +23,24 @@ def test_profile_job_url_preserves_both_slashes():
     ) as get_text:
         CliRunner().invoke(cli, ["optimize", "--profile", "alice", url])
     get_text.assert_called_once_with(url)
+
+
+def test_instructions_reach_the_checks(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    Path("resume.txt").write_text("Built services in Python")
+    Path("job.txt").write_text("Data engineer")
+    job = JobPosting(title="Data Engineer", company="Example")
+    with (
+        patch("hr_breaker.cli.extract_name", AsyncMock(return_value=("A", "B", "en"))),
+        patch("hr_breaker.cli.parse_job_posting", AsyncMock(return_value=job)),
+        patch(
+            "hr_breaker.cli.optimize_for_job", AsyncMock(side_effect=RuntimeError)
+        ) as run,
+    ):
+        CliRunner().invoke(
+            cli, ["optimize", "resume.txt", "job.txt", "-i", "Led a team of four"]
+        )
+    assert run.call_args.args[0].instructions == "Led a team of four"
 
 
 def test_serve_only_binds_to_loopback():
