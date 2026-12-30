@@ -19,7 +19,8 @@ You need [uv](https://docs.astral.sh/uv/), Make, Git, a C compiler and Pango, th
 # macOS
 brew install pango gdk-pixbuf libffi jpeg-turbo
 # Debian, Ubuntu
-sudo apt-get install libpango-1.0-0 libpangocairo-1.0-0 libgdk-pixbuf-2.0-0 libjpeg-dev zlib1g-dev libfreetype6-dev
+sudo apt-get install libpango-1.0-0 libpangocairo-1.0-0 libgdk-pixbuf-2.0-0 \
+  libjpeg-dev zlib1g-dev libfreetype6-dev
 
 make setup
 cp .env.example .env        # then write your GEMINI_API_KEY into .env
