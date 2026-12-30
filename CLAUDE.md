@@ -27,7 +27,7 @@ Tool for optimizing resumes for job postings and passing automated filters.
 7. Resume caching - input once, apply to many jobs
 8. Per-run settings overrides via UI (models, API keys, filter thresholds)
 
-Python: 3.10–3.13
+Python: 3.12–3.14
 Package manager: uv
 Always use venv: `source .venv/bin/activate`
 Unit-tests: pytest
