@@ -59,8 +59,12 @@ class HTMLRenderer(BaseRenderer):
             autoescape=True,
         )
         from weasyprint.text.fonts import FontConfiguration
+        from weasyprint.urls import URLFetcher
 
         self.font_config = FontConfiguration()
+        # The page comes from a model that read a job posting from the web. It may
+        # not open files or web addresses. Embedded images use data: addresses.
+        self.url_fetcher = URLFetcher(allowed_protocols=("data",))
         self._wrapper_html = (TEMPLATE_DIR / "resume_wrapper.html").read_text(
             encoding="utf-8"
         )
@@ -118,7 +122,11 @@ class HTMLRenderer(BaseRenderer):
             "{{BODY}}", html_body
         )
 
-        html_doc = HTML(string=html_content, base_url=str(TEMPLATE_DIR))
+        html_doc = HTML(
+            string=html_content,
+            base_url=str(TEMPLATE_DIR),
+            url_fetcher=self.url_fetcher,
+        )
         doc = html_doc.render(font_config=self.font_config)
         pdf_bytes = doc.write_pdf()
         page_count = len(doc.pages)
@@ -140,7 +148,11 @@ class HTMLRenderer(BaseRenderer):
         template = self.env.get_template("resume.html")
         html_content = template.render(resume=data)
 
-        html_doc = HTML(string=html_content, base_url=str(TEMPLATE_DIR))
+        html_doc = HTML(
+            string=html_content,
+            base_url=str(TEMPLATE_DIR),
+            url_fetcher=self.url_fetcher,
+        )
         css_path = TEMPLATE_DIR / "resume.css"
         stylesheets = []
         if css_path.exists():

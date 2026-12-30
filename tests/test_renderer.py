@@ -2,6 +2,7 @@
 
 import base64
 from io import BytesIO
+from unittest.mock import patch
 
 import fitz
 import pytest
@@ -245,6 +246,22 @@ class TestRendererIntegration:
         result = HTMLRenderer().render(f'<img src="data:image/png;base64,{data}">')
         with fitz.open(stream=result.pdf_bytes, filetype="pdf") as document:
             assert any(row[2:4] == (4, 3) for row in document[0].get_images())
+
+    @pytest.mark.parametrize("tag", ["a", "link"])
+    def test_page_cannot_attach_a_local_file(self, tag, tmp_path):
+        private = tmp_path / "private.txt"
+        private.write_text("private")
+        result = HTMLRenderer().render(
+            f'<{tag} rel="attachment" href="{private.as_uri()}">cv</{tag}>'
+        )
+        with fitz.open(stream=result.pdf_bytes, filetype="pdf") as document:
+            assert document.embfile_count() == 0
+            assert not list(document[0].annots())
+
+    def test_page_cannot_open_a_web_address(self):
+        with patch("urllib.request.OpenerDirector.open") as opened:
+            HTMLRenderer().render('<img src="http://example.test/pixel.png">')
+        opened.assert_not_called()
 
     def test_html_produces_valid_pdf(self, full_resume_data):
         """Test that HTML renderer produces a valid PDF."""
