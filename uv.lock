@@ -1393,7 +1393,7 @@ requires-dist = [
     { name = "scikit-learn", specifier = ">=1.0" },
     { name = "tenacity", specifier = ">=8.0" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.24" },
-    { name = "weasyprint", specifier = ">=60.0" },
+    { name = "weasyprint", specifier = ">=70.0" },
 ]
 provides-extras = ["dev"]
 
