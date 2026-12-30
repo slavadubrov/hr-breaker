@@ -407,6 +407,9 @@ def optimize(
                 language_code=resume_lang_code,
             )
 
+        if instructions:
+            source = source.model_copy(update={"instructions": instructions})
+
         job = pre_parsed_job or await parse_job_posting(job_text)
         click.echo(f"Job: {job.title} at {job.company} (lang: {job.language_code})")
 
